@@ -260,8 +260,10 @@ jobs:
               --query '[properties.healthState, properties.runningState, properties.trafficWeight]' -o tsv \
               | tr '\n' ' ')"
             echo "attempt $i: health=$health running=$running traffic=$traffic"
+            # A revision at its max replica count (here min=max=1) reports
+            # RunningAtMaxScale, not Running — both are "up".
             case "$running" in
-              Running|ScaledToZero)
+              Running|RunningAtMaxScale|ScaledToZero)
                 if [ "$health" = "Healthy" ] && [ "$traffic" = "100" ]; then
                   echo "revision $revision is healthy and serving 100% of traffic"; exit 0
                 fi ;;
