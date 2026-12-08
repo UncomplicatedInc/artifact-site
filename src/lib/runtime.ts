@@ -99,6 +99,10 @@ export function describeRuntime(): RuntimeReport {
   if (policy === "login" && !config.oidcEnabled) {
     errors.push("ARTIFACT_CREATE_POLICY=login needs all three OIDC settings (ARTIFACT_OIDC_ISSUER / _CLIENT_ID / _CLIENT_SECRET); otherwise nobody can sign in, so nobody can create sites.");
   }
+  lines.push(`home page: ${effective.homeRequiresSignIn ? "sign-in required for visitors without an account" : "open to everyone"}`);
+  if (effective.homeRequiresSignIn && !config.oidcEnabled) {
+    warnings.push("ARTIFACT_HOME_REQUIRES_SIGN_IN is on but OIDC is not configured (ARTIFACT_OIDC_ISSUER / _CLIENT_ID / _CLIENT_SECRET): every visitor gets a sign-in prompt nobody can complete.");
+  }
   lines.push(`administrators: ${config.adminEmails.size ? `${config.adminEmails.size} by e-mail` : "none by e-mail"}${config.publishApiToken ? " + the API token" : ""}; deleted sites kept ${Math.round(config.deletedRetentionMs / 86_400_000)} days`);
   {
     const q = effective.quota;

@@ -24,4 +24,8 @@ file_share_quota_gb      = 100
 create_policy      = "login"
 default_visibility = "private"
 
-app_config = {}
+app_config = {
+  # Home page shows "Sign in required" to visitors without an account
+  # (presentation only; create_policy still gates every upload).
+  ARTIFACT_HOME_REQUIRES_SIGN_IN = "on"
+}

@@ -16,6 +16,8 @@ import { forwardedProto } from "@/lib/http";
 import { getLocale, getT } from "@/lib/i18n-server";
 import { marketingMetadata } from "@/lib/marketing-metadata";
 import { platformCopy } from "@/lib/platform-copy";
+import { homeSignInRequired } from "@/lib/home-gate";
+import HomeSignInGate from "@/components/home-sign-in-gate";
 
 export const dynamic = "force-dynamic";
 
@@ -37,9 +39,18 @@ export default async function Home() {
   // synthesized URL carries the real scheme instead of guessing one and missing the cookie.
   const h = await headers();
   const proto = forwardedProto(h) === "https" ? "https" : "http";
-  const viewer = await listViewerFromRequest(
-    new Request(`${proto}://x/`, { headers: { cookie: h.get("cookie") ?? "" } }),
-  );
+  const request = new Request(`${proto}://x/`, { headers: { cookie: h.get("cookie") ?? "" } });
+  // Optional gate (ARTIFACT_HOME_REQUIRES_SIGN_IN / console setting): visitors without an account
+  // get a sign-in prompt instead of upload controls they could not use. Presentation only — the
+  // create policy still decides every write — and shared links stay readable without an account.
+  if (await homeSignInRequired(request)) {
+    return (
+      <AppShell>
+        <HomeSignInGate />
+      </AppShell>
+    );
+  }
+  const viewer = await listViewerFromRequest(request);
   const [sites, ownedSites] = await Promise.all([listSites(viewer), listSites(viewer, { ownedOnly: true, limit: 6 })]);
   // The AI entry hands out THIS deployment's own address, same resolution as /for-agents(.md).
   const base = resolvePublicBase(h);

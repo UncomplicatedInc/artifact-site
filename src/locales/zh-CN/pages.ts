@@ -144,4 +144,5 @@ export const pages: Messages = {
   "Shared output": "分享的产物",
   "Read-only share": "只读分享",
   "Open in a new tab": "在新标签打开",
+  "Sign in with your company account to upload artifacts and see your work. Shared links still open without an account.": "使用企业账号登录后即可上传产物、查看你的作品。分享链接仍无需账号即可打开。",
 };
