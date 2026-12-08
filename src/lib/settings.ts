@@ -1,7 +1,8 @@
 import "server-only";
 
 // Policy an operator may change from the console, without a rebuild: create policy, anonymous
-// creator access, default visibility, anonymous-site expiry, audit retention, quota caps and
+// creator access, default visibility, the home-page sign-in gate, anonymous-site expiry, audit
+// retention, quota caps and
 // the three MCP OAuth knobs (which hosts may connect, whether
 // clients may register themselves, which application schemes are admitted as return addresses).
 // Everything that would need a restart or could lock the operator out (database, storage, OIDC,
@@ -45,6 +46,8 @@ export interface PolicySettings {
   /** MCP OAuth (lib/oauth-clients). Lists are canonical comma-separated strings; empty = no restriction / none. */
   oauthClientHosts: string;
   oauthDcr: "on" | "off";
+  /** Home page asks anonymous visitors to sign in instead of offering upload (presentation only). */
+  homeRequiresSignIn: "on" | "off";
   oauthAppSchemes: string;
 }
 export type SettingKey = keyof PolicySettings;
@@ -73,6 +76,7 @@ export const SETTINGS: { [K in SettingKey]: Kind & { env: string; fromEnv: () =>
   oauthClientHosts: { kind: "list", item: HOSTNAME, itemName: "hostname", maxItems: 50, env: "ARTIFACT_OAUTH_CLIENT_HOSTS", fromEnv: () => [...config.oauth.clientHosts].join(",") },
   oauthDcr: { kind: "enum", options: ["on", "off"], env: "ARTIFACT_OAUTH_DCR", fromEnv: () => (config.oauth.dcrEnabled ? "on" : "off") },
   oauthAppSchemes: { kind: "list", item: URL_SCHEME, itemName: "URL scheme", maxItems: 50, env: "ARTIFACT_OAUTH_APP_SCHEMES", fromEnv: () => [...config.oauth.appSchemes].join(",") },
+  homeRequiresSignIn: { kind: "enum", options: ["on", "off"], env: "ARTIFACT_HOME_REQUIRES_SIGN_IN", fromEnv: () => (config.homeRequiresSignIn ? "on" : "off") },
 };
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
 
@@ -151,6 +155,7 @@ function policyView(refresh: boolean) {
     get createPolicy(): CreatePolicy { return setting("createPolicy", refresh); },
     get anonymousSites(): AnonymousSites { return setting("anonymousSites", refresh); },
     get defaultVisibility(): Visibility { return setting("defaultVisibility", refresh); },
+    get homeRequiresSignIn(): boolean { return setting("homeRequiresSignIn", refresh) === "on"; },
     get anonSiteTtlMs(): number { return setting("anonSiteTtlDays", refresh) * 86_400_000; },
     get quota(): { sitesPerUser: number; bytesPerUser: number; sitesPerAnon: number; bytesPerAnon: number } {
       return { sitesPerUser: setting("quotaSitesPerUser", refresh), bytesPerUser: setting("quotaBytesPerUser", refresh), sitesPerAnon: setting("quotaSitesPerAnon", refresh), bytesPerAnon: setting("quotaBytesPerAnon", refresh) };

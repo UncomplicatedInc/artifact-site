@@ -310,6 +310,14 @@ export const config = {
     return this.publishApiToken ? "token" : "open";
   },
   /**
+   * Home page shows a sign-in prompt instead of its upload controls to anyone not signed in.
+   * Presentation only: who may create is still the create policy. Off unless set to exactly "on",
+   * so the product's anonymous-first home stays the default.
+   */
+  get homeRequiresSignIn(): boolean {
+    return (process.env.ARTIFACT_HOME_REQUIRES_SIGN_IN || "").trim().toLowerCase() === "on";
+  },
+  /**
    * Which metadata store to use. Postgres is the only production store; "sqlite" exists solely
    * as the test suite's backend (no external service needed to run `npm test`) and is refused
    * outside the test runner — see lib/db.getStore and lib/runtime.validateRuntime, which are

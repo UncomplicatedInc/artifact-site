@@ -169,6 +169,8 @@ export const admin: Messages = {
   "comma-separated; empty = use the environment": "逗号分隔；留空 = 沿用环境变量",
   "Values set here override the environment variables and take effect without a rebuild. Everything else (database, storage, sign-in, the public address, the administrator list) stays in the environment.": "这里设置的值会覆盖环境变量，无需重新构建即可生效。其他项（数据库、存储、登录、公网地址、管理员名单）仍在环境变量里。",
   "Who can create sites": "谁能创建站点",
+  "Home page requires sign-in": "首页需要登录",
+  "on: visitors who are not signed in see a sign-in prompt on the home page instead of the upload controls. Presentation only: who may create is still the create policy, and shared links still open without an account. Needs OIDC sign-in.": "开：未登录的访客在首页看到登录提示，而不是上传入口。只影响页面展示：谁能创建仍由创建策略决定，分享链接仍无需账号即可打开。需要配置 OIDC 登录。",
   "open: anyone who can reach the service. login: signed-in accounts only. token: only scripts holding the API token.": "任何人：能访问服务的人都能建。登录账号：只有登录用户能建。API 令牌：只有持有令牌的脚本能建。",
   "Sites created without an account": "未登录创建的站点",
   "full: the creating browser owns the site (edit, share, delete). read-only: the browser can only open it; every other action asks for a sign-in, after which the site belongs to that account. Needs ownership enforcement.": "由创建它的浏览器拥有：可编辑、分享、删除。登录前只读：该浏览器只能打开它，其他操作都要求登录，登录后站点归该账号所有。需要开启归属校验。",

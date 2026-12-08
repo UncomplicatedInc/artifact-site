@@ -175,6 +175,13 @@ case "$policy" in
     if [ -n "${PUBLISH_API_TOKEN:-}" ]; then ok "create policy: token (drag-and-drop uploads in the web UI will get 401; only scripts/agents can publish)"; else err "ARTIFACT_CREATE_POLICY=token but PUBLISH_API_TOKEN is empty."; fi ;;
   *) err "ARTIFACT_CREATE_POLICY=$policy is not recognised; valid values are open / login / token." ;;
 esac
+case "$(printf '%s' "${ARTIFACT_HOME_REQUIRES_SIGN_IN:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+  on)
+    if [ $oidc_ok -eq 1 ]; then ok "home page: sign-in required for visitors without an account"
+    else wrn "ARTIFACT_HOME_REQUIRES_SIGN_IN=on but OIDC is not configured: every visitor gets a sign-in prompt nobody can complete."; fi ;;
+  ""|off) ;;
+  *) wrn "ARTIFACT_HOME_REQUIRES_SIGN_IN=${ARTIFACT_HOME_REQUIRES_SIGN_IN} is not recognised; only on / off. Treated as off." ;;
+esac
 if [ -n "${ARTIFACT_ENFORCE_OWNERSHIP:-}" ]; then
   info "ARTIFACT_ENFORCE_OWNERSHIP is deprecated and ignored; RBAC is always enforced."
 fi
