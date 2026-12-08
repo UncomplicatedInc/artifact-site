@@ -28,6 +28,9 @@ app_config = {
   # Application pages show only "Sign in required" (no navigation) to visitors
   # without an account; shared links stay open. create_policy still gates uploads.
   ARTIFACT_REQUIRE_SIGN_IN = "on"
+  # Root-absolute links (/assets/app.js, default Vite/CRA builds) in uploads point
+  # at the uploaded files when served. The stored upload is unchanged.
+  ARTIFACT_REWRITE_ROOT_PATHS = "on"
   # Branding (editable later in /admin/settings without a deploy). A branded,
   # provider-named sign-in page is less likely to be flagged as phishing.
   ARTIFACT_BRAND_NAME    = "Uncomplicated Inc"

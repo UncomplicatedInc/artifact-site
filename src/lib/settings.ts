@@ -55,6 +55,7 @@ export interface PolicySettings {
   signInLabel: string;
   signInTitle: string;
   signInMessage: string;
+  rewriteRootPaths: "on" | "off";
   oauthAppSchemes: string;
 }
 export type SettingKey = keyof PolicySettings;
@@ -119,6 +120,7 @@ export const SETTINGS: { [K in SettingKey]: Kind & { env: string; fromEnv: () =>
   signInLabel: { kind: "text", ...SIGN_IN_LABEL, env: "ARTIFACT_SIGN_IN_LABEL", fromEnv: () => textFromEnv("ARTIFACT_SIGN_IN_LABEL", SIGN_IN_LABEL) },
   signInTitle: { kind: "text", ...SIGN_IN_TITLE, env: "ARTIFACT_SIGN_IN_TITLE", fromEnv: () => textFromEnv("ARTIFACT_SIGN_IN_TITLE", SIGN_IN_TITLE) },
   signInMessage: { kind: "text", ...SIGN_IN_MESSAGE, env: "ARTIFACT_SIGN_IN_MESSAGE", fromEnv: () => textFromEnv("ARTIFACT_SIGN_IN_MESSAGE", SIGN_IN_MESSAGE) },
+  rewriteRootPaths: { kind: "enum", options: ["on", "off"], env: "ARTIFACT_REWRITE_ROOT_PATHS", fromEnv: () => (config.rewriteRootPaths ? "on" : "off") },
 };
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
 
@@ -215,6 +217,7 @@ function policyView(refresh: boolean) {
     get anonymousSites(): AnonymousSites { return setting("anonymousSites", refresh); },
     get defaultVisibility(): Visibility { return setting("defaultVisibility", refresh); },
     get requireSignIn(): boolean { return setting("requireSignIn", refresh) === "on"; },
+    get rewriteRootPaths(): boolean { return setting("rewriteRootPaths", refresh) === "on"; },
     /** The sign-in prompt's own heading and message (empty = the stock, translated wording). */
     get signInPrompt(): { title: string; message: string } {
       return { title: setting("signInTitle", refresh), message: setting("signInMessage", refresh) };

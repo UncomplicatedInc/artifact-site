@@ -18,6 +18,8 @@ import { getCurrentVersion, getSiteBySlug, getVersion } from "@/lib/db";
 import { EDITOR_MARK, editorBootstrapScript } from "@/lib/editor-bootstrap";
 import { getStorage, safeRelativePath, StorageError } from "@/lib/storage";
 import { headInsertionIndex } from "@/lib/text-writeback";
+import { legacyFallbacks, pageBaseHref, rewriteRootPathsInCss, rewriteRootPathsInHtml, type FileExists } from "@/lib/root-paths";
+import { policy } from "@/lib/settings";
 
 /** Iframe isolation directive served with every preview response. Compose via composePreviewCsp. */
 export const PREVIEW_SANDBOX_CSP = "sandbox allow-downloads allow-forms allow-modals allow-popups allow-scripts";
@@ -306,6 +308,19 @@ export function parseRangeHeader(header: string | null | undefined, total: numbe
   return { start, end };
 }
 
+/** A version's file list, for rewriteRootPaths. Versions are immutable, so a list never goes stale;
+ *  the cache is only bounded. */
+const versionFiles = new Map<string, Promise<ReadonlySet<string>>>();
+function uploadedFiles(list: () => Promise<string[]>, versionId: string): Promise<ReadonlySet<string>> {
+  let files = versionFiles.get(versionId);
+  if (!files) {
+    files = list().then((paths) => new Set(paths)).catch((error) => { versionFiles.delete(versionId); throw error; });
+    versionFiles.set(versionId, files);
+    if (versionFiles.size > 200) versionFiles.delete(versionFiles.keys().next().value!);
+  }
+  return files;
+}
+
 export async function servePreviewFile(
   slug: string,
   subpath: string[] | undefined,
@@ -341,6 +356,15 @@ export async function servePreviewFile(
     let target = relative;
     if ((await storage.stat(site.id, version.id, target)) === "directory") target = `${relative}/index.html`;
     let kind = await storage.stat(site.id, version.id, target);
+    // Each page's <base> is its own folder (lib/root-paths). A site written for the earlier rule,
+    // "every reference relative to the site root", asks for sub/sub/page.css from sub/page.html:
+    // answer with the nearest existing file once leading folders are dropped.
+    if (!version.packageMeta && kind !== "file" && path.extname(relative)) {
+      for (const candidate of legacyFallbacks(relative)) {
+        if (candidate.split("/").some((part) => part.startsWith("."))) continue;
+        if ((await storage.stat(site.id, version.id, candidate)) === "file") { target = candidate; kind = "file"; break; }
+      }
+    }
     // Extensionless unknown path → serve the entry (client-routed apps). Missing asset → 404.
     if (!version.packageMeta && kind !== "file" && !path.extname(relative)) {
       target = version.entry;
@@ -435,14 +459,21 @@ export async function servePreviewFile(
     if (isHtml && site.kind === "document" && target === version.entry) {
       html = refreshDocumentWrapper(html, thumbnail) ?? html;
     }
-    let contentBase = version.packageMeta && target !== PACKAGE_ENTRY ? baseHref + target.split("/").slice(0, -1).map(encodeURIComponent).join("/") + (target.includes("/") ? "/" : "") : baseHref;
+    let contentBase = target !== PACKAGE_ENTRY ? pageBaseHref(baseHref, target) : baseHref;
+    let rewrittenCss: string | null = null;
+    if (!version.packageMeta && policy.rewriteRootPaths && (isHtml || extension === ".css") && !(site.kind === "document" && target === version.entry)) {
+      const files = await uploadedFiles(() => storage.list(site.id, version.id), version.id);
+      const exists: FileExists = (file) => files.has(file);
+      if (isHtml) html = rewriteRootPathsInHtml(html, target, exists);
+      else rewrittenCss = rewriteRootPathsInCss(Buffer.from(raw).toString("utf8"), target, exists);
+    }
     if (version.packageMeta && target !== PACKAGE_ENTRY && isHtml) {
       const prepared = packageHtml(html, target, appPath(baseHref)); html = prepared.html;
       // injectPreviewBootstrap applies appPath itself.
       contentBase = prepared.base;
     }
     if (isHtml && version.packageMeta) html = injectAfterHead(html, packageLocationBootstrap(target === PACKAGE_ENTRY, targetOrigin, target, version.id));
-    const body = isHtml ? injectPreviewBootstrap(html, contentBase, target, site.kind === "document" && target === version.entry, targetOrigin, baseHref, Boolean(version.packageMeta)) : version.packageMeta && extension === ".css" ? packageCss(Buffer.from(raw).toString("utf8"), appPath(contentBase), appPath(baseHref)) : raw;
+    const body = isHtml ? injectPreviewBootstrap(html, contentBase, target, site.kind === "document" && target === version.entry, targetOrigin, baseHref, Boolean(version.packageMeta)) : version.packageMeta && extension === ".css" ? packageCss(Buffer.from(raw).toString("utf8"), appPath(contentBase), appPath(baseHref)) : rewrittenCss ?? raw;
     const headers: Record<string, string> = {
       "content-type": contentTypes[extension] || "application/octet-stream",
       "cache-control": isHtml ? "no-store" : "public, max-age=60",

@@ -315,6 +315,11 @@ export const config = {
    * discovery only: who may create is still the create policy, and shared links stay readable.
    * Off unless set to exactly "on", so the product's anonymous-first default is unchanged.
    */
+  /** Point root-absolute references (`/assets/app.js`) in served HTML/CSS at the artifact's own
+   *  uploaded files (lib/root-paths). Default off. */
+  get rewriteRootPaths(): boolean {
+    return (process.env.ARTIFACT_REWRITE_ROOT_PATHS || "").trim().toLowerCase() === "on";
+  },
   get requireSignIn(): boolean {
     // ARTIFACT_HOME_REQUIRES_SIGN_IN is this setting's earlier name, kept as a deprecated alias so a
     // renamed variable can never silently switch the gate off (runtime.ts warns while it is used).

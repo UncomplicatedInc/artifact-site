@@ -186,6 +186,11 @@ case "$(printf '%s' "${ARTIFACT_REQUIRE_SIGN_IN:-}" | tr '[:upper:]' '[:lower:]'
   ""|off) ;;
   *) wrn "ARTIFACT_REQUIRE_SIGN_IN=${ARTIFACT_REQUIRE_SIGN_IN} is not recognised; only on / off. Treated as off." ;;
 esac
+case "$(printf '%s' "${ARTIFACT_REWRITE_ROOT_PATHS:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+  on) ok "root-absolute links in uploads (/assets/...) point at the uploaded files" ;;
+  ""|off) ;;
+  *) wrn "ARTIFACT_REWRITE_ROOT_PATHS=${ARTIFACT_REWRITE_ROOT_PATHS} is not recognised; only on / off. Treated as off." ;;
+esac
 case "${ARTIFACT_BRAND_LOGO_URL:-}" in
   ""|https://*) ;;
   /*) case "${ARTIFACT_BRAND_LOGO_URL}" in //*) wrn "ARTIFACT_BRAND_LOGO_URL must be https:// or a path starting with a single /; it is ignored." ;; esac ;;
