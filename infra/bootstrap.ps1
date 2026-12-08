@@ -89,6 +89,11 @@ $Role = @{
     UserAccessAdministrator   = '18d7d88d-d35e-4fb5-a5c3-7773c20a72d9'
     StorageBlobDataContributor= 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
     AcrPush                   = '8311e382-0749-4cb8-b61a-304f252e45ec'
+    AcrPull                   = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
+    KeyVaultSecretsUser       = '4633458b-17de-408a-b874-0445c86b69e6'
+    KeyVaultSecretsOfficer    = 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
+    RbacAdministrator         = 'f58310d9-a9f6-439a-9e8d-f62e7b41a168'
+    Reader                    = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
 }
 
 # Env -> branch / GitHub environment name
@@ -280,7 +285,9 @@ function Get-ResourceName {
 # Role assignment with ARM-REST fallback
 # ---------------------------------------------------------------------------
 function New-RoleAssignmentSafe {
-    param([string]$PrincipalId, [string]$RoleId, [string]$Scope, [string]$Desc)
+    # $Condition: optional ABAC condition (version 2.0), e.g. limiting which roles a
+    # Role Based Access Control Administrator may hand out.
+    param([string]$PrincipalId, [string]$RoleId, [string]$Scope, [string]$Desc, [string]$Condition = '')
     # idempotent: skip if already present
     $existing = ConvertTo-Array (Invoke-AzJson role assignment list `
         --assignee $PrincipalId --role $RoleId --scope $Scope)
@@ -288,12 +295,14 @@ function New-RoleAssignmentSafe {
 
     if (-not $PSCmdlet.ShouldProcess($Scope, "assign role $Desc")) { return }
 
+    $condArgs = if ($Condition) { @('--condition', $Condition, '--condition-version', '2.0') } else { @() }
+
     # Directory replication can lag: retry on PrincipalNotFound.
     for ($i = 1; $i -le 8; $i++) {
         try {
             Invoke-Az role assignment create --assignee-object-id $PrincipalId `
                 --assignee-principal-type ServicePrincipal `
-                --role $RoleId --scope $Scope | Out-Null
+                --role $RoleId --scope $Scope @condArgs | Out-Null
             Write-Ok "assigned role $Desc"; return
         }
         catch {
@@ -307,9 +316,11 @@ function New-RoleAssignmentSafe {
                 # Some tenants choke on `az role assignment create`; use ARM REST.
                 Write-Warn2 "falling back to ARM REST for role $Desc"
                 $guid = [guid]::NewGuid().ToString()
-                $body = @{ properties = @{
+                $props = @{
                     roleDefinitionId = "$Scope/providers/Microsoft.Authorization/roleDefinitions/$RoleId"
-                    principalId = $PrincipalId; principalType = 'ServicePrincipal' } } | ConvertTo-Json -Compress
+                    principalId = $PrincipalId; principalType = 'ServicePrincipal' }
+                if ($Condition) { $props.condition = $Condition; $props.conditionVersion = '2.0' }
+                $body = @{ properties = $props } | ConvertTo-Json -Compress
                 $uri = "$Scope/providers/Microsoft.Authorization/roleAssignments/$guid?api-version=2022-04-01"
                 $tmp = [System.IO.Path]::GetTempFileName()
                 Set-Content $tmp $body
@@ -654,9 +665,29 @@ if ($mi -and -not $WhatIfPreference) {
 # deliberately: this change swaps the identity PLANE, nothing else. Narrowing to
 # the environment resource group is a worthwhile follow-up, but bundling it here
 # would make a failed first deploy ambiguous between the two changes.
-$subScope = "/subscriptions/$SubId"
-New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.Contributor -Scope $subScope -Desc 'Contributor (subscription)'
-New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.UserAccessAdministrator -Scope $subScope -Desc 'User Access Administrator'
+#
+# artifact-site hardening (2026-12-07, after a security review): the template's
+# SUBSCRIPTION-wide Contributor + User Access Administrator let any workflow that
+# obtained this identity grant itself any role on anything in the subscription —
+# which here also holds the shared UncomplicatedTools-RG. Instead:
+#   * Contributor                       -> this environment's RG only
+#   * Role Based Access Control Admin   -> this environment's RG only, with an ABAC
+#     condition: it may create/delete ONLY AcrPull / Key Vault Secrets User /
+#     Key Vault Secrets Officer assignments (exactly what Terraform creates)
+#   * lower envs (ACR lives in the Prod RG): Reader + the same conditioned RBAC
+#     Admin on the shared ACR only, so Terraform can read it and grant AcrPull
+# Cross-RG reads (the shared Postgres URL) are granted by the OWNER of that
+# resource (Uncomplicated-SharedInfra), never by widening this identity.
+$envRgId = Invoke-Az group show -n $EnvRg --query id -o tsv
+$grantable = @($Role.AcrPull, $Role.KeyVaultSecretsUser, $Role.KeyVaultSecretsOfficer) -join ', '
+$rbacCondition = "((!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$grantable})) AND ((!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {$grantable}))"
+
+New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.Contributor -Scope $envRgId -Desc "Contributor ($EnvRg)"
+New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.RbacAdministrator -Scope $envRgId -Desc "RBAC Administrator, conditioned ($EnvRg)" -Condition $rbacCondition
+if ($EnvRg -ne $ProdRg) {
+    New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.Reader -Scope $acrId -Desc 'Reader (shared ACR)'
+    New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.RbacAdministrator -Scope $acrId -Desc 'RBAC Administrator, conditioned (shared ACR)' -Condition $rbacCondition
+}
 New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.StorageBlobDataContributor -Scope $saId -Desc 'Blob Data Contributor (tfstate)'
 New-RoleAssignmentSafe -PrincipalId $deployObjectId -RoleId $Role.AcrPush -Scope $acrId -Desc 'AcrPush (shared ACR)'
 
@@ -671,7 +702,10 @@ function Add-FederatedCred([string]$name, [string]$subject) {
     Write-Ok "FIC $name -> $subject"
 }
 if ($GitHubRepo) {
-    Add-FederatedCred "$ProjectCode-$Environment-branch" "repo:${GitHubRepo}:ref:refs/heads/$branch"
+    # ENVIRONMENT subjects only. A branch-ref subject (repo:...:ref:refs/heads/main)
+    # would let any workflow on that branch obtain this identity WITHOUT passing the
+    # GitHub Environment's required-reviewer / branch-policy gates. CD's deploy job
+    # declares `environment:`, so it never presents a ref subject anyway.
     Add-FederatedCred "$ProjectCode-$Environment-env"    "repo:${GitHubRepo}:environment:$ghEnv"
 
     # GitHub may issue IMMUTABLE subject claims that embed the organisation and
@@ -690,7 +724,6 @@ if ($GitHubRepo) {
         $ownerName, $repoName = $GitHubRepo -split '/'
         if ($ownerId -and $repoId) {
             $immutable = "repo:$ownerName@$ownerId/$repoName@$repoId"
-            Add-FederatedCred "$ProjectCode-$Environment-branch-imm" "${immutable}:ref:refs/heads/$branch"
             Add-FederatedCred "$ProjectCode-$Environment-env-imm"    "${immutable}:environment:$ghEnv"
         }
         else { Write-Warn2 'could not parse org/repo ids; immutable-subject FICs skipped' }
@@ -730,14 +763,25 @@ if ($SkipGitHub -or -not $GitHubRepo) {
     $ownerType = (& gh api "users/$owner" --jq .type 2>$null)
 
     # 7c. Environments (+ required reviewers on Prod).
-    if ($PSCmdlet.ShouldProcess($ghEnv, 'create GitHub environment')) {
-        try { Invoke-Gh api -X PUT "repos/$GitHubRepo/environments/$ghEnv" | Out-Null; Write-Ok "environment $ghEnv" }
-        catch { Write-Warn2 "could not create environment ${ghEnv}: $_" }
-    }
-    if ($Environment -eq 'prod' -and $ownerType -eq 'Organization') {
-        Write-Warn2 'Add required reviewers to the Prod environment in repo settings to enforce the approval gate.'
-    } elseif ($Environment -eq 'prod') {
-        Write-Warn2 'Personal account: required-reviewer gates are unavailable on the Prod environment.'
+    # The environment is the ONLY door to the deploy identity (environment-subject
+    # FICs), so it carries the gates:
+    #   * deployment branch policy = protected branches only (main is protected in 7e)
+    #   * prod: the operator running bootstrap is a required reviewer; failing to set
+    #     that is fatal, not a warning — an ungated Prod environment is the hole.
+    if ($PSCmdlet.ShouldProcess($ghEnv, 'create/update GitHub environment with gates')) {
+        $envBody = @{ deployment_branch_policy = @{ protected_branches = $true; custom_branch_policies = $false } }
+        if ($Environment -eq 'prod') {
+            $reviewerId = [int64](& gh api user --jq .id)
+            $envBody.reviewers = @(@{ type = 'User'; id = $reviewerId })
+        }
+        try {
+            Invoke-Gh api -X PUT "repos/$GitHubRepo/environments/$ghEnv" --input - -StdIn ($envBody | ConvertTo-Json -Depth 5) | Out-Null
+            Write-Ok "environment $ghEnv (protected branches only$(if ($Environment -eq 'prod') { ', required reviewer: you' }))"
+        }
+        catch {
+            if ($Environment -eq 'prod') { Fail "could not gate environment ${ghEnv} (branch policy + required reviewer): $_" 4 }
+            Write-Warn2 "could not configure environment ${ghEnv}: $_"
+        }
     }
 
     # 7d. Non-secret VARIABLES (the 3 Azure ids are NOT secrets) + TF state.

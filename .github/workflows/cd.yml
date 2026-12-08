@@ -57,9 +57,16 @@ jobs:
           RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = "workflow_dispatch" ]; then
+            # Manual deploys only from main: a dispatch on a feature branch would
+            # otherwise build and ship that branch's unreviewed code to Prod.
+            # (The Prod environment's protected-branch policy enforces this too.)
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "::error::Manual deploys must run from main (got $REF)"; exit 1
+            fi
             ENVIRONMENT="$DISPATCH_ENV"
             HEAD_SHA="$SHA"
           else
