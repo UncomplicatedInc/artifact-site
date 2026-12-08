@@ -16,7 +16,7 @@ import { closeDbForTests, upsertUser, writeSettings } from "@/lib/db";
 import { mintSession } from "@/lib/session";
 import { describeSettings, GLOBAL_SCOPE, policy, refreshSettings, updateSettings } from "@/lib/settings";
 import { describeRuntime } from "@/lib/runtime";
-import { signInRequired } from "@/lib/sign-in-gate";
+import { signInGateCopy, signInRequired } from "@/lib/sign-in-gate";
 import { branding, brandText, DEFAULT_BRAND_NAME } from "@/lib/branding";
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "x", "x-forwarded-proto": "https" }) }));
@@ -24,7 +24,7 @@ const { default: robots } = await import("@/app/robots");
 const { default: sitemap } = await import("@/app/sitemap");
 
 const dirs: string[] = [];
-const ENV = ["ARTIFACT_REQUIRE_SIGN_IN", "ARTIFACT_HOME_REQUIRES_SIGN_IN", "ARTIFACT_BRAND_NAME", "ARTIFACT_BRAND_LOGO_URL", "ARTIFACT_SIGN_IN_LABEL", "ARTIFACT_OIDC_ISSUER", "ARTIFACT_OIDC_CLIENT_ID", "ARTIFACT_OIDC_CLIENT_SECRET", "ARTIFACT_PUBLIC_URL"];
+const ENV = ["ARTIFACT_REQUIRE_SIGN_IN", "ARTIFACT_HOME_REQUIRES_SIGN_IN", "ARTIFACT_BRAND_NAME", "ARTIFACT_BRAND_LOGO_URL", "ARTIFACT_SIGN_IN_LABEL", "ARTIFACT_SIGN_IN_TITLE", "ARTIFACT_SIGN_IN_MESSAGE", "ARTIFACT_OIDC_ISSUER", "ARTIFACT_OIDC_CLIENT_ID", "ARTIFACT_OIDC_CLIENT_SECRET", "ARTIFACT_PUBLIC_URL"];
 
 async function resetPostgres(): Promise<void> {
   if (process.env.ARTIFACT_DB_DRIVER !== "postgres") return;
@@ -157,6 +157,43 @@ describe("branding settings", () => {
     expect(brandText("Explore — artifact-site")).toBe("Explore — Uncomplicated Inc");
     expect(brandText("artifact-site — manage your agent’s work")).toBe("Uncomplicated Inc — manage your agent’s work");
     expect(brandText("artifact-site-web is a package")).toBe("artifact-site-web is a package"); // whole word only
+  });
+});
+
+describe("sign-in prompt wording", () => {
+  const t = (s: string) => s; // the identity "translation"; the real one is getT()
+
+  it("keeps the stock heading and message when nothing is set", () => {
+    expect(signInGateCopy(t)).toEqual({
+      title: "Sign in required",
+      message: "Sign in with your company account to upload artifacts and see your work. Shared links still open without an account.",
+    });
+  });
+
+  it("follows the environment and the console, filling {brand} with the brand name", async () => {
+    process.env.ARTIFACT_BRAND_NAME = "Uncomplicated Inc";
+    process.env.ARTIFACT_SIGN_IN_TITLE = "Welcome to {brand} Artifacts";
+    process.env.ARTIFACT_SIGN_IN_MESSAGE = "If you work at {brand}, please sign in.";
+    expect(signInGateCopy(t)).toEqual({ title: "Welcome to Uncomplicated Inc Artifacts", message: "If you work at Uncomplicated Inc, please sign in." });
+    await updateSettings({ signInTitle: "Hello from {brand}", signInMessage: "Console wording." }, "usr_admin");
+    expect(signInGateCopy(t)).toEqual({ title: "Hello from Uncomplicated Inc", message: "Console wording." });
+    // Only the heading is set: the message keeps its stock wording, and vice versa.
+    await updateSettings({ signInMessage: null }, "usr_admin");
+    delete process.env.ARTIFACT_SIGN_IN_MESSAGE;
+    expect(signInGateCopy(t).message).toMatch(/^Sign in with your company account/);
+  });
+
+  it("fills {brand} with the product name when no brand is set", () => {
+    process.env.ARTIFACT_SIGN_IN_TITLE = "Welcome to {brand}";
+    expect(signInGateCopy(t).title).toBe(`Welcome to ${DEFAULT_BRAND_NAME}`);
+  });
+
+  it("rejects over-long text and control characters", async () => {
+    await expect(updateSettings({ signInTitle: "x".repeat(121) }, "usr_admin")).rejects.toThrow(/signInTitle/);
+    await expect(updateSettings({ signInMessage: "y".repeat(601) }, "usr_admin")).rejects.toThrow(/signInMessage/);
+    await expect(updateSettings({ signInMessage: "two\nlines" }, "usr_admin")).rejects.toThrow(/signInMessage/);
+    process.env.ARTIFACT_SIGN_IN_TITLE = "x".repeat(121); // an invalid environment value is ignored
+    expect(signInGateCopy(t).title).toBe("Sign in required");
   });
 });
 

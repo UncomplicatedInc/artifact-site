@@ -32,4 +32,7 @@ app_config = {
   # provider-named sign-in page is less likely to be flagged as phishing.
   ARTIFACT_BRAND_NAME    = "Uncomplicated Inc"
   ARTIFACT_SIGN_IN_LABEL = "Sign in with Google (@uncomplicatedinc.com)"
+  # Sign-in prompt wording; {brand} is replaced by ARTIFACT_BRAND_NAME.
+  ARTIFACT_SIGN_IN_TITLE   = "Welcome to {brand} Artifacts"
+  ARTIFACT_SIGN_IN_MESSAGE = "You should have received a link that takes you straight to the page you need, so there is nothing to browse here. If you work at {brand}, please sign in with your company Google account."
 }

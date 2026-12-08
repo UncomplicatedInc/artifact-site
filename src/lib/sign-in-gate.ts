@@ -12,6 +12,21 @@ import { headers } from "next/headers";
 import { policy } from "@/lib/settings";
 import { resolveSession } from "@/lib/session";
 import { forwardedProto } from "@/lib/http";
+import { branding } from "@/lib/branding";
+
+const STOCK_TITLE = "Sign in required";
+const STOCK_MESSAGE = "Sign in with your company account to upload artifacts and see your work. Shared links still open without an account.";
+
+/** The prompt's heading and message: the operator's wording (settings signInTitle / signInMessage,
+ *  ARTIFACT_SIGN_IN_TITLE / _MESSAGE) when set, otherwise the stock wording in the visitor's
+ *  language. `{brand}` in either is the brand name. The operator's text is rendered as text, never
+ *  as markup. `t` is the request's translator, passed in so this stays testable. */
+export function signInGateCopy(t: (english: string) => string): { title: string; message: string } {
+  const { title, message } = policy.signInPrompt;
+  const name = branding().name;
+  const fill = (text: string) => text.replaceAll("{brand}", name);
+  return { title: title ? fill(title) : t(STOCK_TITLE), message: message ? fill(message) : t(STOCK_MESSAGE) };
+}
 
 /** True when `request` should get the sign-in prompt instead of an application page. */
 export async function signInRequired(request: Request): Promise<boolean> {
