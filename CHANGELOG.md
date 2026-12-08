@@ -5,10 +5,15 @@ versions follow semver. Tagging `vX.Y.Z` publishes `ghcr.io/lexmount/artifact-si
 
 ## Unreleased
 
-- Add an opt-in home-page sign-in gate (`ARTIFACT_HOME_REQUIRES_SIGN_IN=on`, also in
-  /admin/settings): visitors who are not signed in see a sign-in prompt on `/` instead of upload
-  controls they cannot use. Presentation only; the create policy still decides who can create,
-  and shared links stay readable without an account.
+- Add an opt-in "require sign-in" setting (`ARTIFACT_REQUIRE_SIGN_IN=on`, also in
+  /admin/settings): visitors who are not signed in see only a sign-in prompt on the application's
+  pages (home, Explore, My artifacts, the agent guide, notifications, publishing), the header and
+  footer drop their navigation, and robots.txt disallows everything. Presentation and discovery
+  only; the create policy still decides who can create, and shared links stay readable without
+  an account.
+- Add branding settings (`ARTIFACT_BRAND_NAME`, `ARTIFACT_BRAND_LOGO_URL`,
+  `ARTIFACT_SIGN_IN_LABEL`, also in /admin/settings) applied to the header, footer, viewer
+  header, page titles, link previews, the sign-in prompts and both passcode pages.
 - Open a folder or archive's root `index.html` automatically, including existing uploads,
   shared links and presentation mode. Recognize `index.htm` and case variants; keep a
   persistent “View files” escape and preserve the selected file or directory through

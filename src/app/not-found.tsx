@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getT } from "@/lib/i18n-server";
+import { brandText } from "@/lib/branding";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return {
-    title: t("Site not found — artifact-site"),
+    title: brandText(t("Site not found — artifact-site")),
     description: null,
   };
 }

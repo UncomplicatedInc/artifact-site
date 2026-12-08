@@ -34,6 +34,7 @@ import { getSiteView, listVersions } from "@/lib/sites";
 import { getStorage } from "@/lib/storage";
 import { firstParam, planEditEntry, versionLabel } from "@/lib/edit-base";
 import { getT } from "@/lib/i18n-server";
+import { brandText } from "@/lib/branding";
 
 export const dynamic = "force-dynamic";
 
@@ -93,9 +94,9 @@ async function contextFor(slug: string, sp: EditSearchParams = {}) {
 export async function generateMetadata({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams?: Promise<EditSearchParams> }): Promise<Metadata> {
   const { slug } = await params;
   const [context, t] = await Promise.all([contextFor(slug, await searchParams), getT()]);
-  const title = !context ? t("Site not found — artifact-site")
-    : context.allowed ? t("Edit {title} — artifact-site", { title: context.presentation.title })
-    : t("Access denied — artifact-site");
+  const title = !context ? brandText(t("Site not found — artifact-site"))
+    : context.allowed ? brandText(t("Edit {title} — artifact-site")).replace("{title}", context.presentation.title)
+    : brandText(t("Access denied — artifact-site"));
   return { title, description: null, robots: { index: false, follow: false } };
 }
 

@@ -1,0 +1,152 @@
+// "Require sign-in" and the branding settings.
+//
+// requireSignIn: an opt-in lockdown of the application's own pages (home, Explore, My artifacts,
+// the agent guide…) for visitors without an account session. It is presentation and discovery
+// only — creation is still decided by the create policy, and shared links (/s, /v) stay readable
+// without an account — so these tests pin the setting, the per-request decision, what crawlers
+// are told, and the boot report.
+//
+// Branding: operator-chosen name, logo and sign-in wording, validated like every console setting
+// so a console value can never inject a script URL or control characters into the page chrome.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { closeDbForTests, upsertUser } from "@/lib/db";
+import { mintSession } from "@/lib/session";
+import { describeSettings, policy, updateSettings } from "@/lib/settings";
+import { describeRuntime } from "@/lib/runtime";
+import { signInRequired } from "@/lib/sign-in-gate";
+import { branding, brandText, DEFAULT_BRAND_NAME } from "@/lib/branding";
+
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ host: "x", "x-forwarded-proto": "https" }) }));
+const { default: robots } = await import("@/app/robots");
+const { default: sitemap } = await import("@/app/sitemap");
+
+const dirs: string[] = [];
+const ENV = ["ARTIFACT_REQUIRE_SIGN_IN", "ARTIFACT_BRAND_NAME", "ARTIFACT_BRAND_LOGO_URL", "ARTIFACT_SIGN_IN_LABEL", "ARTIFACT_OIDC_ISSUER", "ARTIFACT_OIDC_CLIENT_ID", "ARTIFACT_OIDC_CLIENT_SECRET", "ARTIFACT_PUBLIC_URL"];
+
+async function resetPostgres(): Promise<void> {
+  if (process.env.ARTIFACT_DB_DRIVER !== "postgres") return;
+  const { default: pg } = await import("pg");
+  const pool = new pg.Pool({ connectionString: process.env.ARTIFACT_DATABASE_URL, max: 1 });
+  try { await pool.query("TRUNCATE users, sessions, settings, admin_log CASCADE"); }
+  catch (error) { if ((error as { code?: string }).code !== "42P01") throw error; }
+  finally { await pool.end(); }
+}
+beforeEach(async () => { await resetPostgres(); const d = mkdtempSync(join(tmpdir(), "signin-gate-")); dirs.push(d); process.env.ARTIFACT_DATA_DIR = d; });
+afterEach(async () => { await closeDbForTests(); for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); for (const k of ["ARTIFACT_DATA_DIR", ...ENV]) delete process.env[k]; });
+
+const req = (headers: Record<string, string> = {}) => new Request("https://x/", { headers: { "x-forwarded-proto": "https", ...headers } });
+
+describe("requireSignIn setting", () => {
+  it("defaults to off, follows the environment, and a console value wins", async () => {
+    expect(policy.requireSignIn).toBe(false);
+    process.env.ARTIFACT_REQUIRE_SIGN_IN = "on";
+    expect(policy.requireSignIn).toBe(true);
+    await updateSettings({ requireSignIn: "off" }, "usr_admin");
+    expect(policy.requireSignIn).toBe(false);
+    await updateSettings({ requireSignIn: null }, "usr_admin");
+    expect(policy.requireSignIn).toBe(true);
+    const view = (await describeSettings()).find((s) => s.key === "requireSignIn")!;
+    expect(view).toMatchObject({ kind: "enum", options: ["on", "off"], source: "environment", value: "on", env: "ARTIFACT_REQUIRE_SIGN_IN" });
+  });
+
+  it("treats anything but an explicit on as off", () => {
+    for (const raw of ["", "off", "yes", "true", "1"]) {
+      process.env.ARTIFACT_REQUIRE_SIGN_IN = raw;
+      expect(policy.requireSignIn).toBe(false);
+    }
+    process.env.ARTIFACT_REQUIRE_SIGN_IN = " ON ";
+    expect(policy.requireSignIn).toBe(true);
+  });
+
+  it("rejects values other than on / off from the console", async () => {
+    await expect(updateSettings({ requireSignIn: "maybe" }, "usr_admin")).rejects.toThrow(/requireSignIn/);
+  });
+});
+
+describe("signInRequired", () => {
+  it("is false for everyone while the setting is off", async () => {
+    expect(await signInRequired(req())).toBe(false);
+  });
+
+  it("gates anonymous visitors and lets a signed-in account through when on", async () => {
+    process.env.ARTIFACT_REQUIRE_SIGN_IN = "on";
+    expect(await signInRequired(req())).toBe(true);
+    expect(await signInRequired(req({ cookie: "__Host-ah_anon=anon_x" }))).toBe(true); // an anonymous browser id is not an account
+    const user = await upsertUser({ authProvider: "t", providerSubject: "gate", email: "gate@example.net", emailVerified: true });
+    const { cookie } = await mintSession(req(), user.id);
+    expect(await signInRequired(req({ cookie: cookie.split(";")[0] }))).toBe(false);
+  });
+});
+
+describe("crawlers", () => {
+  it("are kept out of everything, and given no sitemap entries, while sign-in is required", async () => {
+    const open = await robots();
+    expect(open.rules).toMatchObject({ allow: ["/", "/explore", "/for-agents"] });
+    expect((await sitemap()).length).toBeGreaterThan(0);
+
+    process.env.ARTIFACT_REQUIRE_SIGN_IN = "on";
+    const closed = await robots();
+    expect(closed.rules).toEqual({ userAgent: "*", disallow: "/" });
+    expect(closed.sitemap).toBeUndefined();
+    expect(await sitemap()).toEqual([]);
+  });
+});
+
+describe("branding settings", () => {
+  it("defaults to the product name, and follows the environment and the console", async () => {
+    expect(branding()).toEqual({ name: DEFAULT_BRAND_NAME, customName: false, logoUrl: "", signInLabel: "" });
+    process.env.ARTIFACT_BRAND_NAME = "  Uncomplicated Inc  ";
+    process.env.ARTIFACT_SIGN_IN_LABEL = "Sign in with Google (@uncomplicatedinc.com)";
+    expect(branding()).toMatchObject({ name: "Uncomplicated Inc", customName: true, signInLabel: "Sign in with Google (@uncomplicatedinc.com)" });
+    await updateSettings({ brandName: "Uncomplicated Artifacts" }, "usr_admin");
+    expect(branding().name).toBe("Uncomplicated Artifacts");
+    const view = (await describeSettings()).find((s) => s.key === "brandName")!;
+    expect(view).toMatchObject({ kind: "text", source: "console", env: "ARTIFACT_BRAND_NAME" });
+  });
+
+  it("accepts https and same-origin logo addresses only", async () => {
+    await updateSettings({ brandLogoUrl: "https://cdn.example.com/logo.svg" }, "usr_admin");
+    expect(branding().logoUrl).toBe("https://cdn.example.com/logo.svg");
+    await updateSettings({ brandLogoUrl: "/brand/custom.png" }, "usr_admin");
+    expect(branding().logoUrl).toBe("/brand/custom.png");
+    for (const bad of ["javascript:alert(1)", "http://insecure.example/logo.png", "data:image/png;base64,AAAA", "//evil.example/logo.png", "https://exa mple.com/x.png"]) {
+      await expect(updateSettings({ brandLogoUrl: bad }, "usr_admin")).rejects.toThrow(/brandLogoUrl/);
+    }
+    // An environment value that fails the same rules is ignored rather than rendered.
+    await updateSettings({ brandLogoUrl: null }, "usr_admin");
+    process.env.ARTIFACT_BRAND_LOGO_URL = "javascript:alert(1)";
+    expect(branding().logoUrl).toBe("");
+  });
+
+  it("rejects over-long text and control characters", async () => {
+    await expect(updateSettings({ brandName: "x".repeat(61) }, "usr_admin")).rejects.toThrow(/brandName/);
+    await expect(updateSettings({ brandName: "bad\nname" }, "usr_admin")).rejects.toThrow(/brandName/);
+    await expect(updateSettings({ signInLabel: "y".repeat(81) }, "usr_admin")).rejects.toThrow(/signInLabel/);
+  });
+
+  it("brandText swaps the product name in titles", async () => {
+    expect(brandText("Explore — artifact-site")).toBe("Explore — artifact-site");
+    process.env.ARTIFACT_BRAND_NAME = "Uncomplicated Inc";
+    expect(brandText("Explore — artifact-site")).toBe("Explore — Uncomplicated Inc");
+    expect(brandText("artifact-site — manage your agent’s work")).toBe("Uncomplicated Inc — manage your agent’s work");
+    expect(brandText("artifact-site-web is a package")).toBe("artifact-site-web is a package"); // whole word only
+  });
+});
+
+describe("boot report", () => {
+  it("reports the gate, and warns when it is on but nobody can sign in", () => {
+    process.env.ARTIFACT_REQUIRE_SIGN_IN = "on";
+    const off = describeRuntime();
+    expect(off.lines.some((l) => l.includes("sign-in required for visitors without an account"))).toBe(true);
+    expect(off.warnings.some((w) => w.includes("ARTIFACT_REQUIRE_SIGN_IN") && w.includes("OIDC"))).toBe(true);
+
+    process.env.ARTIFACT_OIDC_ISSUER = "https://accounts.google.com";
+    process.env.ARTIFACT_OIDC_CLIENT_ID = "id";
+    process.env.ARTIFACT_OIDC_CLIENT_SECRET = "secret";
+    const on = describeRuntime();
+    expect(on.warnings.some((w) => w.includes("ARTIFACT_REQUIRE_SIGN_IN"))).toBe(false);
+  });
+});

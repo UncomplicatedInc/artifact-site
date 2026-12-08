@@ -7,6 +7,7 @@ import { config } from "@/lib/config";
 import { getUser } from "@/lib/db";
 import type { Session } from "@/lib/types";
 import SiteAccessActions from "@/components/site-access-actions";
+import { BrandMark } from "@/components/brand-provider";
 
 export default async function MainPasscodeEntry({ slug, version, file, directory, presentation, error, session }: { slug: string; version?: string; file?: string | string[]; directory?: boolean; presentation?: boolean; error?: string; session: Session | null }) {
   const t = await getT();
@@ -14,6 +15,8 @@ export default async function MainPasscodeEntry({ slug, version, file, directory
   const user = session ? await getUser(session.userId) : null;
   const label = user?.email || user?.displayName;
   return <main className="main-passcode-entry">
+    {/* Whose page this is: a bare passcode prompt on an unfamiliar domain reads as phishing. */}
+    <div className="passcode-brand"><BrandMark size="viewer"/></div>
     <KeyRound size={28} aria-hidden="true"/>
     <h1>{t("Enter the passcode")}</h1>
     <p>{t("Ask the person who shared this link for its passcode.")}</p>

@@ -7,6 +7,7 @@ import ExploreGrid from "@/components/explore-grid";
 import { readDirectory } from "@/lib/directory";
 import { parseDirectoryQuery } from "@/lib/directory-query";
 import { getLocale, getT } from "@/lib/i18n-server";
+import { brandText } from "@/lib/branding";
 import { headers } from "next/headers";
 import { resolvePublicBase } from "@/lib/publish-skill";
 import { marketingMetadata } from "@/lib/marketing-metadata";
@@ -19,7 +20,7 @@ export async function generateMetadata(): Promise<Metadata> {
     base: resolvePublicBase(h),
     path: "/explore",
     locale,
-    title: t("Explore — artifact-site"),
+    title: brandText(t("Explore — artifact-site")),
     description: t("Public sites on this deployment, newest first."),
   });
 }

@@ -14,6 +14,7 @@ import GithubMark from "@/components/github-mark";
 import { setLocaleCookie, useLocale, useT } from "@/components/locale-provider";
 import { LOCALES } from "@/lib/i18n";
 import { useAuth } from "@/lib/use-auth";
+import { BrandMark, useBrand } from "@/components/brand-provider";
 
 /** Where the source lives: the one outbound link in the header, so a constant rather than a setting. */
 const InsideShell = createContext(false);
@@ -44,6 +45,11 @@ function ShellContent({ children, section }: { children: ReactNode; section?: "a
   const path = usePathname();
   // One cached fetch per page load, shared with the account button below.
   const { isAdmin, user, oidcEnabled } = useAuth();
+  const { name: brandName, brandText, requireSignIn } = useBrand();
+  // Sign-in required and no account yet (or not known yet: never flash the navigation first):
+  // the chrome offers nothing but the brand, the language and signing in. The pages themselves
+  // are gated on the server; this only removes the ways around the prompt.
+  const locked = requireSignIn && !user;
 
   const nav: { href: string; label: string; active: boolean }[] = [
     { href: "/", label: t("Home"), active: path === "/" },
@@ -56,12 +62,11 @@ function ShellContent({ children, section }: { children: ReactNode; section?: "a
   return (
     <>
       <header className="site-header">
-        <Link className="brand" href="/" aria-label={t("artifact-site home")}>
-          {/* The wordmark is a bitmap for now (the designer's), at 2× the 205×68 slot. */}
-          {/* eslint-disable-next-line @next/next/no-img-element -- a static wordmark, served as is */}
-          <img src={appPath("/brand/logo.png")} alt="artifact-site" width={205} height={68} />
+        <Link className="brand" href="/" aria-label={brandText(t("artifact-site home"))}>
+          {/* The bundled wordmark is a bitmap (the designer's), at 2× the 205×68 slot; operators may brand it. */}
+          <BrandMark />
         </Link>
-        {section === "admin" ? (
+        {locked ? null : section === "admin" ? (
           <>
             <span className="header-section">{t("Administration")}</span>
             <nav aria-label={t("Navigation")}>
@@ -78,18 +83,22 @@ function ShellContent({ children, section }: { children: ReactNode; section?: "a
         <div className="header-actions">
           <LanguageMenu />
           {/* Source, notifications and identity form one compact utility group. */}
-          <a className="github-link" href={appPath(REPO_URL)} target="_blank" rel="noopener noreferrer" aria-label={t("Source code on GitHub")} title={t("Source code on GitHub")}>
-            <GithubMark />
-          </a>
-          <NotificationBell />
+          {!locked && (
+            <>
+              <a className="github-link" href={appPath(REPO_URL)} target="_blank" rel="noopener noreferrer" aria-label={t("Source code on GitHub")} title={t("Source code on GitHub")}>
+                <GithubMark />
+              </a>
+              <NotificationBell />
+            </>
+          )}
           <AuthButton variant="avatar" />
         </div>
       </header>
       <main className={`page-main${section === "admin" ? " page-admin" : ""}`}>{children}</main>
       <footer className="page-footer">
-        <span>artifact-site</span>
+        <span>{brandName}</span>
         {/* The in-product guide: file limits, the full publishing spec, the machine-readable version. */}
-        <Link href="/for-agents">{t("Help & docs")}</Link>
+        {!locked && <Link href="/for-agents">{t("Help & docs")}</Link>}
       </footer>
     </>
   );

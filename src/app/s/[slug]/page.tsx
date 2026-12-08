@@ -2,6 +2,7 @@ import { initialPackageFile } from "@/lib/package-homepage";
 import { packagePreviewPath } from "@/lib/package-preview-url";
 import { withPackageFile } from "@/lib/package-links";
 import MainPasscodeEntry from "@/components/main-passcode-entry";
+import { branding, brandText } from "@/lib/branding";
 import { activeMainPasscode } from "@/lib/main-passcode";
 import { siteAuthorName } from "@/lib/site-author";
 import SiteAccessDenied from "@/components/site-access-denied";
@@ -95,10 +96,10 @@ export async function generateMetadata({ params, searchParams }: { params: Promi
     const title = state === "missing" ? t("Site not found — artifact-site")
       : state === "version-missing" ? t("Version not found — artifact-site")
       : state === "removed" ? t("Site taken down") : t("Access denied — artifact-site");
-    return { title, description: null, robots: { index: false, follow: false } };
+    return { title: brandText(title), description: null, robots: { index: false, follow: false } };
   }
 
-  const title = `${view.site.title} — artifact-site`;
+  const title = `${view.site.title} — ${branding().name}`;
   // Best-effort: a missing/unreadable entry must never fail the page, only leave the card plainer.
   let description: string | null = null;
   try {
@@ -119,7 +120,7 @@ export async function generateMetadata({ params, searchParams }: { params: Promi
     // Neither openGraph nor twitter accepts null for description (only the top-level field does),
     // so both are left to derive from the resolved one above. Spelling `undefined` here instead
     // would be the same mistake in a different place: it reads as "unset", and unset inherits.
-    openGraph: { type: "article", siteName: "artifact-site", title, url },
+    openGraph: { type: "article", siteName: branding().name, title, url },
     twitter: { card: "summary", title },
     alternates: { canonical: url },
     robots: { index: false, follow: false },

@@ -16,8 +16,9 @@ import { forwardedProto } from "@/lib/http";
 import { getLocale, getT } from "@/lib/i18n-server";
 import { marketingMetadata } from "@/lib/marketing-metadata";
 import { platformCopy } from "@/lib/platform-copy";
-import { homeSignInRequired } from "@/lib/home-gate";
-import HomeSignInGate from "@/components/home-sign-in-gate";
+import { signInRequired } from "@/lib/sign-in-gate";
+import SignInGate from "@/components/sign-in-gate";
+import { brandText } from "@/lib/branding";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
     base: resolvePublicBase(h),
     path: "/",
     locale,
-    title: t(platformCopy.title),
+    title: brandText(t(platformCopy.title)),
     description: t(platformCopy.description),
   });
 }
@@ -40,13 +41,13 @@ export default async function Home() {
   const h = await headers();
   const proto = forwardedProto(h) === "https" ? "https" : "http";
   const request = new Request(`${proto}://x/`, { headers: { cookie: h.get("cookie") ?? "" } });
-  // Optional gate (ARTIFACT_HOME_REQUIRES_SIGN_IN / console setting): visitors without an account
-  // get a sign-in prompt instead of upload controls they could not use. Presentation only — the
-  // create policy still decides every write — and shared links stay readable without an account.
-  if (await homeSignInRequired(request)) {
+  // Optional gate (ARTIFACT_REQUIRE_SIGN_IN / console setting): visitors without an account get
+  // only a sign-in prompt. Presentation only — the create policy still decides every write — and
+  // shared links stay readable without an account.
+  if (await signInRequired(request)) {
     return (
       <AppShell>
-        <HomeSignInGate />
+        <SignInGate />
       </AppShell>
     );
   }

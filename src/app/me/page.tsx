@@ -11,12 +11,13 @@ import { anonIdFromRequest } from "@/lib/anon";
 import { readDirectory } from "@/lib/directory";
 import { parseDirectoryQuery } from "@/lib/directory-query";
 import { getT } from "@/lib/i18n-server";
+import { brandText } from "@/lib/branding";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: t("My sites — artifact-site") };
+  return { title: brandText(t("My sites — artifact-site")) };
 }
 
 export default async function Me({ searchParams }: { searchParams: Promise<Record<string,string|string[]|undefined>> }) {
