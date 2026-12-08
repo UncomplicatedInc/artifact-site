@@ -1,8 +1,8 @@
 import "server-only";
 
 // Policy an operator may change from the console, without a rebuild: create policy, anonymous
-// creator access, default visibility, the home-page sign-in gate, anonymous-site expiry, audit
-// retention, quota caps and
+// creator access, default visibility, the sign-in requirement and branding, anonymous-site
+// expiry, audit retention, quota caps and
 // the three MCP OAuth knobs (which hosts may connect, whether
 // clients may register themselves, which application schemes are admitted as return addresses).
 // Everything that would need a restart or could lock the operator out (database, storage, OIDC,
@@ -46,8 +46,13 @@ export interface PolicySettings {
   /** MCP OAuth (lib/oauth-clients). Lists are canonical comma-separated strings; empty = no restriction / none. */
   oauthClientHosts: string;
   oauthDcr: "on" | "off";
-  /** Home page asks anonymous visitors to sign in instead of offering upload (presentation only). */
-  homeRequiresSignIn: "on" | "off";
+  /** The application's own pages show only a sign-in prompt to visitors without an account
+   *  (lib/sign-in-gate). Presentation and discovery only; shared links stay readable. */
+  requireSignIn: "on" | "off";
+  /** Branding (lib/branding). Empty = the product's own name / logo / wording. */
+  brandName: string;
+  brandLogoUrl: string;
+  signInLabel: string;
   oauthAppSchemes: string;
 }
 export type SettingKey = keyof PolicySettings;
@@ -56,7 +61,35 @@ type Kind =
   | { kind: "enum"; options: readonly string[] }
   | { kind: "int"; min: number; max: number }
   /** A comma-separated list of short tokens, stored canonical: lower-case, trimmed, deduplicated. */
-  | { kind: "list"; item: RegExp; itemName: string; maxItems: number };
+  | { kind: "list"; item: RegExp; itemName: string; maxItems: number }
+  /** One line of operator text, trimmed. `check` adds a rule (returns a reason it is refused). */
+  | { kind: "text"; maxLength: number; check?: (value: string) => string | null };
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+/** A logo is an image the shell renders: https on any host, or a path on this server. Never
+ *  http (mixed content), protocol-relative, data: or javascript: addresses. */
+function logoUrlProblem(value: string): string | null {
+  if (value.startsWith("/") && !value.startsWith("//")) return /\s/.test(value) ? "must not contain spaces" : null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || !url.hostname || /\s/.test(value)) return "must be an https:// address or a path starting with /";
+    return null;
+  } catch { return "must be an https:// address or a path starting with /"; }
+}
+/** Text-setting validation shared by console writes and the environment fallback. */
+function textProblem(def: { maxLength: number; check?: (value: string) => string | null }, value: string): string | null {
+  if (value.length > def.maxLength) return `at most ${def.maxLength} characters`;
+  if (CONTROL_CHARS.test(value)) return "must be a single line without control characters";
+  return value && def.check ? def.check(value) : null;
+}
+/** Environment text values are held to the console's rules: a bad one is ignored, not rendered. */
+function textFromEnv(name: string, def: { maxLength: number; check?: (value: string) => string | null }): string {
+  const value = (process.env[name] || "").trim();
+  return textProblem(def, value) === null ? value : "";
+}
+const BRAND_NAME = { maxLength: 60 } as const;
+const BRAND_LOGO = { maxLength: 500, check: logoUrlProblem } as const;
+const SIGN_IN_LABEL = { maxLength: 80 } as const;
 
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const URL_SCHEME = /^[a-z][a-z0-9+.-]{0,63}$/;
@@ -76,7 +109,10 @@ export const SETTINGS: { [K in SettingKey]: Kind & { env: string; fromEnv: () =>
   oauthClientHosts: { kind: "list", item: HOSTNAME, itemName: "hostname", maxItems: 50, env: "ARTIFACT_OAUTH_CLIENT_HOSTS", fromEnv: () => [...config.oauth.clientHosts].join(",") },
   oauthDcr: { kind: "enum", options: ["on", "off"], env: "ARTIFACT_OAUTH_DCR", fromEnv: () => (config.oauth.dcrEnabled ? "on" : "off") },
   oauthAppSchemes: { kind: "list", item: URL_SCHEME, itemName: "URL scheme", maxItems: 50, env: "ARTIFACT_OAUTH_APP_SCHEMES", fromEnv: () => [...config.oauth.appSchemes].join(",") },
-  homeRequiresSignIn: { kind: "enum", options: ["on", "off"], env: "ARTIFACT_HOME_REQUIRES_SIGN_IN", fromEnv: () => (config.homeRequiresSignIn ? "on" : "off") },
+  requireSignIn: { kind: "enum", options: ["on", "off"], env: "ARTIFACT_REQUIRE_SIGN_IN", fromEnv: () => (config.requireSignIn ? "on" : "off") },
+  brandName: { kind: "text", ...BRAND_NAME, env: "ARTIFACT_BRAND_NAME", fromEnv: () => textFromEnv("ARTIFACT_BRAND_NAME", BRAND_NAME) },
+  brandLogoUrl: { kind: "text", ...BRAND_LOGO, env: "ARTIFACT_BRAND_LOGO_URL", fromEnv: () => textFromEnv("ARTIFACT_BRAND_LOGO_URL", BRAND_LOGO) },
+  signInLabel: { kind: "text", ...SIGN_IN_LABEL, env: "ARTIFACT_SIGN_IN_LABEL", fromEnv: () => textFromEnv("ARTIFACT_SIGN_IN_LABEL", SIGN_IN_LABEL) },
 };
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
 
@@ -88,10 +124,20 @@ let loadedAt = 0;
 let inflight: Promise<void> | null = null;
 onDbCloseForTests(() => { stored = {}; storedRows = {}; loadedAt = 0; inflight = null; });
 
+/** Keys renamed since they could first be stored: a row under the old key still applies to the new
+ *  one (unless the new key has its own row), so a rename can never silently drop a saved value —
+ *  for requireSignIn that would switch the gate off. Saving the new key supersedes the old row. */
+const RENAMED_KEYS: Record<string, SettingKey> = { homeRequiresSignIn: "requireSignIn" };
+
 /** One read of the table becomes the snapshot: parsed values, and the rows for their timestamps. */
 function adopt(rows: SettingRow[]): void {
   const values: Partial<Record<SettingKey, unknown>> = {};
   const byKey: Partial<Record<SettingKey, SettingRow>> = {};
+  const current = new Set(rows.map((row) => row.key));
+  rows = rows.map((row) => {
+    const renamed = RENAMED_KEYS[row.key];
+    return renamed && !current.has(renamed) ? { ...row, key: renamed } : row;
+  });
   for (const row of rows) {
     if (!(row.key in SETTINGS)) continue; // a key from a newer or older build: ignore, never fail
     try { values[row.key as SettingKey] = JSON.parse(row.value); } catch { continue; } // unreadable row: ignore
@@ -124,6 +170,13 @@ function validate<K extends SettingKey>(key: K, value: unknown): PolicySettings[
     if (typeof value !== "string" || !def.options.includes(value)) throw new BadRequestError(`${key}: expected one of ${def.options.join(" / ")}`);
     return value as PolicySettings[K];
   }
+  if (def.kind === "text") {
+    if (typeof value !== "string") throw new BadRequestError(`${key}: expected text`);
+    const text = value.trim();
+    const problem = textProblem(def, text);
+    if (problem) throw new BadRequestError(`${key}: ${problem}`);
+    return text as PolicySettings[K];
+  }
   if (def.kind === "list") {
     const raw = Array.isArray(value) ? value.map(String).join(",") : typeof value === "string" ? value : null;
     if (raw === null) throw new BadRequestError(`${key}: expected a comma-separated list`);
@@ -155,7 +208,10 @@ function policyView(refresh: boolean) {
     get createPolicy(): CreatePolicy { return setting("createPolicy", refresh); },
     get anonymousSites(): AnonymousSites { return setting("anonymousSites", refresh); },
     get defaultVisibility(): Visibility { return setting("defaultVisibility", refresh); },
-    get homeRequiresSignIn(): boolean { return setting("homeRequiresSignIn", refresh) === "on"; },
+    get requireSignIn(): boolean { return setting("requireSignIn", refresh) === "on"; },
+    get branding(): { name: string; logoUrl: string; signInLabel: string } {
+      return { name: setting("brandName", refresh), logoUrl: setting("brandLogoUrl", refresh), signInLabel: setting("signInLabel", refresh) };
+    },
     get anonSiteTtlMs(): number { return setting("anonSiteTtlDays", refresh) * 86_400_000; },
     get quota(): { sitesPerUser: number; bytesPerUser: number; sitesPerAnon: number; bytesPerAnon: number } {
       return { sitesPerUser: setting("quotaSitesPerUser", refresh), bytesPerUser: setting("quotaBytesPerUser", refresh), sitesPerAnon: setting("quotaSitesPerAnon", refresh), bytesPerAnon: setting("quotaBytesPerAnon", refresh) };
@@ -225,7 +281,12 @@ export async function updateSettings(values: Partial<Record<SettingKey, unknown>
     .filter(([key, value]) => (value === null ? key in stored : JSON.stringify(stored[key]) !== JSON.stringify(value)))
     .map(([key, value]) => ({ key, value: value === null ? null : JSON.stringify(value) }));
   if (writes.length === 0) return [];
-  await writeSettings(GLOBAL_SCOPE, writes, updatedBy, Date.now());
+  // Saving or clearing a renamed key also removes any row still stored under its old name, so the
+  // old row can neither override "Use environment" nor reappear later (see RENAMED_KEYS).
+  const legacy = Object.entries(RENAMED_KEYS)
+    .filter(([, renamed]) => writes.some((w) => w.key === renamed))
+    .map(([old]) => ({ key: old, value: null }));
+  await writeSettings(GLOBAL_SCOPE, [...writes, ...legacy], updatedBy, Date.now());
   loadedAt = 0;
   await refreshSettings();
   return writes.map((w) => w.key as SettingKey);

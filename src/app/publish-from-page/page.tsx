@@ -5,11 +5,12 @@ import AppShell from "@/components/app-shell";
 import type { Metadata } from "next";
 import PublishFromPage from "@/components/publish-from-page";
 import { getT } from "@/lib/i18n-server";
+import { brandText } from "@/lib/branding";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return {
-    title: t("Publish the page you are looking at — artifact-site"),
+    title: brandText(t("Publish the page you are looking at — artifact-site")),
     description: t("Drag a button to your bookmarks bar; after that any page (including local file:// files) can be published as a shareable link in one click."),
   };
 }

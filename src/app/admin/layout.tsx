@@ -9,10 +9,11 @@ import AdminNav from "@/components/admin/admin-nav";
 import { resolveAdmin } from "@/lib/admin";
 import { viewerRequestFromHeaders } from "@/lib/authz";
 import { getT } from "@/lib/i18n-server";
+import { brandText } from "@/lib/branding";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: t("Administration — artifact-site"), robots: { index: false, follow: false } };
+  return { title: brandText(t("Administration — artifact-site")), robots: { index: false, follow: false } };
 }
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {

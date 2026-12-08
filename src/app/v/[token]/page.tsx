@@ -26,6 +26,8 @@ import type { ReactNode } from "react";
 import { headers } from "next/headers";
 import Link from "next/link";
 import ViewerBrand from "@/components/viewer-brand";
+import { BrandMark } from "@/components/brand-provider";
+import { branding, brandText } from "@/lib/branding";
 import { ExternalLink, Pencil } from "lucide-react";
 import { config } from "@/lib/config";
 import PresentationViewer from "@/components/presentation-viewer";
@@ -118,15 +120,15 @@ async function artifactDescription(site: Site, version: Version): Promise<string
 export async function generateMetadata({ params }: { params: Promise<{ token: string }> }): Promise<Metadata> {
   const { token } = await params;
   const [share, t] = await Promise.all([getShareByTokenHash(hashToken(token)), getT()]);
-  if (!share || !isLive(share)) return { title: t(DEAD_TITLE), description: null };
+  if (!share || !isLive(share)) return { title: brandText(t(DEAD_TITLE)), description: null };
 
   const target = await resolveTarget(share.siteId,share.versionId);
-  if (!target) return { title: t(DEAD_TITLE), description: null };
+  if (!target) return { title: brandText(t(DEAD_TITLE)), description: null };
 
-  const title = `${target.site.title} — artifact-site`;
+  const title = `${target.site.title} — ${branding().name}`;
   const description = share.policy === "public"
     ? await artifactDescription(target.site, target.version)
-    : t(PROTECTED_DESCRIPTION[share.policy]);
+    : brandText(t(PROTECTED_DESCRIPTION[share.policy]));
 
   const url = `${resolvePublicBase(await headers())}/v/${token}`;
   return {
@@ -135,7 +137,7 @@ export async function generateMetadata({ params }: { params: Promise<{ token: st
     // og:/twitter: descriptions are left unset ON PURPOSE so Next derives them from the resolved
     // top-level one above — neither accepts null, and spelling `undefined` would read as "unset",
     // which inherits. Same reasoning as /s/[slug].
-    openGraph: { type: "article", siteName: "artifact-site", title, url },
+    openGraph: { type: "article", siteName: branding().name, title, url },
     twitter: { card: "summary", title },
     alternates: { canonical: url },
     // Share links are for recipients, not search results. Public affects access, not indexing.
@@ -202,6 +204,8 @@ export default async function SharedViewPage({
 function notice(heading: string, body: ReactNode) {
   return (
     <main className="notfound">
+      {/* Whose page this is: passcode and access prompts carry the deployment's brand. */}
+      <div className="passcode-brand"><BrandMark size="viewer" /></div>
       <h1>{heading}</h1>
       {body}
     </main>
@@ -293,7 +297,7 @@ function reader(t: Translator, site: Site, assistant = false, token = "", versio
     <SharedCommentShell key={`${version.id}:${selectedFile}`} comments={{ slug: site.slug, scope: { siteId: site.id, versionId, entry: { kind: "share", shareId } }, filePath: version.entry, packagePaths: Boolean(version.packageMeta), shareToken: token }} header={
         <header className="app-header fs-bar" aria-label={t("Shared output")}>
           <div className="fs-bar-glass" aria-hidden="true" />
-          <Link className="brand" href="/" aria-label={t("artifact-site home")}>
+          <Link className="brand" href="/" aria-label={brandText(t("artifact-site home"))}>
             <ViewerBrand />
           </Link>
           <div className="header-mid">

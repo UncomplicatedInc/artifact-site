@@ -9,7 +9,7 @@ import { Loader2 } from "lucide-react";
 import { useLocale, useT } from "@/components/locale-provider";
 import { adminFetch, formatBytes, formatWhen } from "@/components/admin/format";
 
-interface View { key: string; kind: "enum" | "int" | "list"; options?: string[]; value: string | number; source: "console" | "environment"; envValue: string | number; env: string; updatedAt: number | null }
+interface View { key: string; kind: "enum" | "int" | "list" | "text"; options?: string[]; value: string | number; source: "console" | "environment"; envValue: string | number; env: string; updatedAt: number | null }
 
 const LABELS: Record<string, { label: string; help: string }> = {
   createPolicy: { label: "Who can create sites", help: "open: anyone who can reach the service. login: signed-in accounts only. token: only scripts holding the API token." },
@@ -24,7 +24,10 @@ const LABELS: Record<string, { label: string; help: string }> = {
   quotaBytesPerAnon: { label: "Storage per anonymous browser (bytes)", help: "0 = unlimited." },
   oauthClientHosts: { label: "MCP OAuth: hosts allowed to connect", help: "Comma-separated hostnames (subdomains included) that may identify themselves as an OAuth client or be redirected to; with a list set, only https redirects to these hosts pass. Empty: use the environment, which by default allows any public https host, loopback listeners and application schemes." },
   oauthDcr: { label: "MCP OAuth: dynamic client registration", help: "on: clients without a metadata document (Claude Code, Cursor, MCP Inspector) may register themselves at /oauth/register. off: only clients with a metadata document (ChatGPT) can connect." },
-  homeRequiresSignIn: { label: "Home page requires sign-in", help: "on: visitors who are not signed in see a sign-in prompt on the home page instead of the upload controls. Presentation only: who may create is still the create policy, and shared links still open without an account. Needs OIDC sign-in." },
+  requireSignIn: { label: "Require sign-in", help: "on: visitors who are not signed in see only a sign-in prompt on the application's pages (home, Explore, My artifacts, the agent guide…), with no navigation. Shared links still open without an account, and who may create is still the create policy. Needs OIDC sign-in." },
+  brandName: { label: "Brand name", help: "Shown in the header, footer, page titles and passcode pages instead of artifact-site. Empty: use the environment, or the product name." },
+  brandLogoUrl: { label: "Brand logo", help: "An image shown instead of the wordmark: an https:// address, or a path on this server starting with /. Empty: the brand name as text when one is set, otherwise the bundled wordmark." },
+  signInLabel: { label: "Sign-in button text", help: "For example: Sign in with Google (@example.com). Naming the identity provider tells visitors this is not a look-alike login page. Empty: the standard wording." },
   oauthAppSchemes: { label: "MCP OAuth: additional application schemes", help: "URL schemes, comma-separated, admitted as return addresses on top of the reverse-domain shape and cursor / vscode / vscode-insiders — for example windsurf, zed. A redirect to a scheme opens whatever handles it on the person's computer, so add only editors you know." },
 };
 const OPTION_LABELS: Record<string, string> = { open: "Anyone", login: "Signed-in accounts", token: "API token only", full: "Owned by the creating browser", "read-only": "Read-only until signed in", public: "Public", unlisted: "Unlisted", private: "Private", on: "On", off: "Off" };
@@ -80,6 +83,8 @@ export default function AdminSettingsPage() {
                 <select id={`set-${s.key}`} value={current} onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })}>
                   {s.options!.map((o) => <option key={o} value={o}>{t(OPTION_LABELS[o] ?? o)}</option>)}
                 </select>
+              ) : s.kind === "text" ? (
+                <input id={`set-${s.key}`} type="text" autoComplete="off" spellCheck={false} placeholder={t("empty = use the environment")} value={current} onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })} />
               ) : s.kind === "list" ? (
                 <input id={`set-${s.key}`} type="text" autoComplete="off" spellCheck={false} placeholder={t("comma-separated; empty = use the environment")} value={current} onChange={(e) => setDraft({ ...draft, [s.key]: e.target.value })} />
               ) : (

@@ -25,7 +25,11 @@ create_policy      = "login"
 default_visibility = "private"
 
 app_config = {
-  # Home page shows "Sign in required" to visitors without an account
-  # (presentation only; create_policy still gates every upload).
-  ARTIFACT_HOME_REQUIRES_SIGN_IN = "on"
+  # Application pages show only "Sign in required" (no navigation) to visitors
+  # without an account; shared links stay open. create_policy still gates uploads.
+  ARTIFACT_REQUIRE_SIGN_IN = "on"
+  # Branding (editable later in /admin/settings without a deploy). A branded,
+  # provider-named sign-in page is less likely to be flagged as phishing.
+  ARTIFACT_BRAND_NAME    = "Uncomplicated Inc"
+  ARTIFACT_SIGN_IN_LABEL = "Sign in with Google (@uncomplicatedinc.com)"
 }

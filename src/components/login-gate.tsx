@@ -11,6 +11,7 @@ import { appPath } from "@/lib/app-path";
 import { useCallback, useEffect, useRef } from "react";
 import { LogIn, Lock, X } from "lucide-react";
 import { useT } from "@/components/locale-provider";
+import { useBrand } from "@/components/brand-provider";
 
 /** What the viewer was reaching for — each states its own reason, in the product's own verbs. */
 export type GateAction = "edit" | "share" | "rename" | "rollback" | "delete";
@@ -44,6 +45,7 @@ export default function LoginGate({
   const primary = useRef<HTMLAnchorElement | null>(null);
   const restoreFocus = useRef<Element | null>(null);
   const { title, body } = REASON[action];
+  const { signInLabel } = useBrand();
 
   const close = useCallback(() => {
     onClose();
@@ -111,7 +113,7 @@ export default function LoginGate({
 
         <div className="gate-actions">
           <a ref={primary} className="btn solid" href={appPath(loginHref)}>
-            <LogIn size={14} /> {t("Sign in with your company account")}
+            <LogIn size={14} /> {signInLabel || t("Sign in with your company account")}
           </a>
           <button type="button" className="btn ghost" onClick={close}>{t("Keep browsing")}</button>
         </div>

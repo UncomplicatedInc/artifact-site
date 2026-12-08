@@ -20,10 +20,13 @@ import { AuthConfigProvider } from "@/components/auth-config-provider";
 import { getLocale, getT } from "@/lib/i18n-server";
 
 import { platformCopy } from "@/lib/platform-copy";
+import { BrandProvider } from "@/components/brand-provider";
+import { branding, brandText } from "@/lib/branding";
+import { policy } from "@/lib/settings";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: t(platformCopy.title), description: t(platformCopy.description) };
+  return { title: brandText(t(platformCopy.title)), description: t(platformCopy.description) };
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
@@ -33,6 +36,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // A sibling-domain development cookie may also cause a placeholder on HTTPS. This display-only
   // hint accepts that harmless false positive; session validation still ignores that cookie on HTTPS.
   const hasSessionHint = Object.values(SESSION_COOKIE_NAMES).some(name => cookieStore.has(name));
+  // Branding and the sign-in requirement are console settings: read per request, handed to the
+  // client chrome as display hints (the gated pages decide on the server).
+  const brand = { ...branding(), requireSignIn: policy.requireSignIn };
   return (
     <html lang={locale}>
       <head>
@@ -43,6 +49,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       </head>
       <body>
         <LocaleProvider locale={locale}>
+          <BrandProvider value={brand}>
           <Suspense fallback={null}><ViewerNavigation /></Suspense>
           <AuthConfigProvider enabled={config.oidcEnabled} hasSessionHint={hasSessionHint}>
             <NavigationShell>{children}</NavigationShell>
@@ -53,6 +60,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <FolderSync />
             {config.gaMeasurementId && <Suspense fallback={null}><Analytics measurementId={config.gaMeasurementId} hosts={config.gaHosts} /></Suspense>}
           </AuthConfigProvider>
+          </BrandProvider>
         </LocaleProvider>
       </body>
     </html>

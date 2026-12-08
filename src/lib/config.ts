@@ -310,12 +310,16 @@ export const config = {
     return this.publishApiToken ? "token" : "open";
   },
   /**
-   * Home page shows a sign-in prompt instead of its upload controls to anyone not signed in.
-   * Presentation only: who may create is still the create policy. Off unless set to exactly "on",
-   * so the product's anonymous-first home stays the default.
+   * The application's own pages (home, Explore, My artifacts, the agent guide…) show only a sign-in
+   * prompt, without navigation, to anyone not signed in (lib/sign-in-gate). Presentation and
+   * discovery only: who may create is still the create policy, and shared links stay readable.
+   * Off unless set to exactly "on", so the product's anonymous-first default is unchanged.
    */
-  get homeRequiresSignIn(): boolean {
-    return (process.env.ARTIFACT_HOME_REQUIRES_SIGN_IN || "").trim().toLowerCase() === "on";
+  get requireSignIn(): boolean {
+    // ARTIFACT_HOME_REQUIRES_SIGN_IN is this setting's earlier name, kept as a deprecated alias so a
+    // renamed variable can never silently switch the gate off (runtime.ts warns while it is used).
+    const raw = process.env.ARTIFACT_REQUIRE_SIGN_IN ?? process.env.ARTIFACT_HOME_REQUIRES_SIGN_IN ?? "";
+    return raw.trim().toLowerCase() === "on";
   },
   /**
    * Which metadata store to use. Postgres is the only production store; "sqlite" exists solely

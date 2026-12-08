@@ -793,6 +793,14 @@ input.field, textarea.field, .field input, .field textarea, .field select, .titl
 .site-header { position: relative; z-index: 20; width: min(1240px, calc(100% - 64px)); margin: auto; min-height: var(--header); display: flex; align-items: center; gap: 28px; border-bottom: 1px solid var(--line); font-family: var(--font-ui); }
 .site-header .brand { margin-right: auto; display: flex; align-items: center; height: 58px; width: 205px; font-size: inherit; gap: 0; }
 .site-header .brand img { width: 205px; height: 68px; object-fit: contain; object-position: left center; }
+/* Operator branding (components/brand-provider): a text wordmark or a custom logo instead of the bundled bitmap. */
+.brand-wordmark { font: 650 20px/1.15 var(--font-ui); letter-spacing: -.01em; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-wordmark-viewer { font-size: 15px; }
+.site-header .brand:has(.brand-wordmark), .site-header .brand:has(.brand-logo-custom) { width: auto; max-width: 320px; }
+.site-header .brand img.brand-logo-custom { object-fit: contain; }
+.passcode-brand { display: flex; justify-content: center; margin: 0 0 20px; }
+.passcode-brand img { width: auto; height: 41px; }
+.passcode-brand .brand-wordmark { font-size: 19px; }
 .site-header nav { display: flex; align-items: center; gap: 6px; height: var(--header); }
 /* Balance the label around the link center while leaving room for the absolute loading indicator. */
 .site-header nav a { font-size: 14px; display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 20px; border-radius: 7px; position: relative; white-space: nowrap; text-decoration: none; transition: background .15s; }
