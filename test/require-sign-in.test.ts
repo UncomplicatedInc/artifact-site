@@ -12,9 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { closeDbForTests, upsertUser } from "@/lib/db";
+import { closeDbForTests, upsertUser, writeSettings } from "@/lib/db";
 import { mintSession } from "@/lib/session";
-import { describeSettings, policy, updateSettings } from "@/lib/settings";
+import { describeSettings, GLOBAL_SCOPE, policy, refreshSettings, updateSettings } from "@/lib/settings";
 import { describeRuntime } from "@/lib/runtime";
 import { signInRequired } from "@/lib/sign-in-gate";
 import { branding, brandText, DEFAULT_BRAND_NAME } from "@/lib/branding";
@@ -24,7 +24,7 @@ const { default: robots } = await import("@/app/robots");
 const { default: sitemap } = await import("@/app/sitemap");
 
 const dirs: string[] = [];
-const ENV = ["ARTIFACT_REQUIRE_SIGN_IN", "ARTIFACT_BRAND_NAME", "ARTIFACT_BRAND_LOGO_URL", "ARTIFACT_SIGN_IN_LABEL", "ARTIFACT_OIDC_ISSUER", "ARTIFACT_OIDC_CLIENT_ID", "ARTIFACT_OIDC_CLIENT_SECRET", "ARTIFACT_PUBLIC_URL"];
+const ENV = ["ARTIFACT_REQUIRE_SIGN_IN", "ARTIFACT_HOME_REQUIRES_SIGN_IN", "ARTIFACT_BRAND_NAME", "ARTIFACT_BRAND_LOGO_URL", "ARTIFACT_SIGN_IN_LABEL", "ARTIFACT_OIDC_ISSUER", "ARTIFACT_OIDC_CLIENT_ID", "ARTIFACT_OIDC_CLIENT_SECRET", "ARTIFACT_PUBLIC_URL"];
 
 async function resetPostgres(): Promise<void> {
   if (process.env.ARTIFACT_DB_DRIVER !== "postgres") return;
@@ -59,6 +59,30 @@ describe("requireSignIn setting", () => {
     }
     process.env.ARTIFACT_REQUIRE_SIGN_IN = " ON ";
     expect(policy.requireSignIn).toBe(true);
+  });
+
+  it("keeps honouring the pre-rename names, so an upgrade cannot silently switch the gate off", async () => {
+    // Environment: the old variable is a deprecated alias; the new one wins when both are set.
+    process.env.ARTIFACT_HOME_REQUIRES_SIGN_IN = "on";
+    expect(policy.requireSignIn).toBe(true);
+    expect(describeRuntime().warnings.some((w) => w.includes("ARTIFACT_HOME_REQUIRES_SIGN_IN") && w.includes("ARTIFACT_REQUIRE_SIGN_IN"))).toBe(true);
+    process.env.ARTIFACT_REQUIRE_SIGN_IN = "off";
+    expect(policy.requireSignIn).toBe(false);
+    delete process.env.ARTIFACT_REQUIRE_SIGN_IN;
+    delete process.env.ARTIFACT_HOME_REQUIRES_SIGN_IN;
+
+    // Console: a row stored under the old key still applies under the new one…
+    await writeSettings(GLOBAL_SCOPE, [{ key: "homeRequiresSignIn", value: JSON.stringify("on") }], "usr_admin", Date.now());
+    await refreshSettings();
+    expect(policy.requireSignIn).toBe(true);
+    // …and "Use environment" removes it, old row included, instead of leaving it to reappear.
+    await updateSettings({ requireSignIn: null }, "usr_admin");
+    expect(policy.requireSignIn).toBe(false);
+    expect((await describeSettings()).find((s) => s.key === "requireSignIn")!.source).toBe("environment");
+    // A value saved under the new key supersedes an old row.
+    await writeSettings(GLOBAL_SCOPE, [{ key: "homeRequiresSignIn", value: JSON.stringify("on") }], "usr_admin", Date.now());
+    await updateSettings({ requireSignIn: "off" }, "usr_admin");
+    expect(policy.requireSignIn).toBe(false);
   });
 
   it("rejects values other than on / off from the console", async () => {

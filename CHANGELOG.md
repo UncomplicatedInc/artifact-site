@@ -11,6 +11,8 @@ versions follow semver. Tagging `vX.Y.Z` publishes `ghcr.io/lexmount/artifact-si
   footer drop their navigation, and robots.txt disallows everything. Presentation and discovery
   only; the create policy still decides who can create, and shared links stay readable without
   an account.
+  `ARTIFACT_HOME_REQUIRES_SIGN_IN` (its earlier name) is still honoured, with a deprecation
+  warning, and a console value saved under the old key still applies.
 - Add branding settings (`ARTIFACT_BRAND_NAME`, `ARTIFACT_BRAND_LOGO_URL`,
   `ARTIFACT_SIGN_IN_LABEL`, also in /admin/settings) applied to the header, footer, viewer
   header, page titles, link previews, the sign-in prompts and both passcode pages.

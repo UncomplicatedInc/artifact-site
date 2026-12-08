@@ -175,6 +175,10 @@ case "$policy" in
     if [ -n "${PUBLISH_API_TOKEN:-}" ]; then ok "create policy: token (drag-and-drop uploads in the web UI will get 401; only scripts/agents can publish)"; else err "ARTIFACT_CREATE_POLICY=token but PUBLISH_API_TOKEN is empty."; fi ;;
   *) err "ARTIFACT_CREATE_POLICY=$policy is not recognised; valid values are open / login / token." ;;
 esac
+if [ -n "${ARTIFACT_HOME_REQUIRES_SIGN_IN+x}" ]; then
+  wrn "ARTIFACT_HOME_REQUIRES_SIGN_IN is deprecated; rename it to ARTIFACT_REQUIRE_SIGN_IN (it is honoured only while ARTIFACT_REQUIRE_SIGN_IN is unset)."
+  [ -z "${ARTIFACT_REQUIRE_SIGN_IN+x}" ] && ARTIFACT_REQUIRE_SIGN_IN="$ARTIFACT_HOME_REQUIRES_SIGN_IN"
+fi
 case "$(printf '%s' "${ARTIFACT_REQUIRE_SIGN_IN:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
   on)
     if [ $oidc_ok -eq 1 ]; then ok "application pages: sign-in required for visitors without an account"

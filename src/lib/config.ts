@@ -316,7 +316,10 @@ export const config = {
    * Off unless set to exactly "on", so the product's anonymous-first default is unchanged.
    */
   get requireSignIn(): boolean {
-    return (process.env.ARTIFACT_REQUIRE_SIGN_IN || "").trim().toLowerCase() === "on";
+    // ARTIFACT_HOME_REQUIRES_SIGN_IN is this setting's earlier name, kept as a deprecated alias so a
+    // renamed variable can never silently switch the gate off (runtime.ts warns while it is used).
+    const raw = process.env.ARTIFACT_REQUIRE_SIGN_IN ?? process.env.ARTIFACT_HOME_REQUIRES_SIGN_IN ?? "";
+    return raw.trim().toLowerCase() === "on";
   },
   /**
    * Which metadata store to use. Postgres is the only production store; "sqlite" exists solely

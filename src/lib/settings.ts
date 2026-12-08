@@ -124,10 +124,20 @@ let loadedAt = 0;
 let inflight: Promise<void> | null = null;
 onDbCloseForTests(() => { stored = {}; storedRows = {}; loadedAt = 0; inflight = null; });
 
+/** Keys renamed since they could first be stored: a row under the old key still applies to the new
+ *  one (unless the new key has its own row), so a rename can never silently drop a saved value —
+ *  for requireSignIn that would switch the gate off. Saving the new key supersedes the old row. */
+const RENAMED_KEYS: Record<string, SettingKey> = { homeRequiresSignIn: "requireSignIn" };
+
 /** One read of the table becomes the snapshot: parsed values, and the rows for their timestamps. */
 function adopt(rows: SettingRow[]): void {
   const values: Partial<Record<SettingKey, unknown>> = {};
   const byKey: Partial<Record<SettingKey, SettingRow>> = {};
+  const current = new Set(rows.map((row) => row.key));
+  rows = rows.map((row) => {
+    const renamed = RENAMED_KEYS[row.key];
+    return renamed && !current.has(renamed) ? { ...row, key: renamed } : row;
+  });
   for (const row of rows) {
     if (!(row.key in SETTINGS)) continue; // a key from a newer or older build: ignore, never fail
     try { values[row.key as SettingKey] = JSON.parse(row.value); } catch { continue; } // unreadable row: ignore
@@ -271,7 +281,12 @@ export async function updateSettings(values: Partial<Record<SettingKey, unknown>
     .filter(([key, value]) => (value === null ? key in stored : JSON.stringify(stored[key]) !== JSON.stringify(value)))
     .map(([key, value]) => ({ key, value: value === null ? null : JSON.stringify(value) }));
   if (writes.length === 0) return [];
-  await writeSettings(GLOBAL_SCOPE, writes, updatedBy, Date.now());
+  // Saving or clearing a renamed key also removes any row still stored under its old name, so the
+  // old row can neither override "Use environment" nor reappear later (see RENAMED_KEYS).
+  const legacy = Object.entries(RENAMED_KEYS)
+    .filter(([, renamed]) => writes.some((w) => w.key === renamed))
+    .map(([old]) => ({ key: old, value: null }));
+  await writeSettings(GLOBAL_SCOPE, [...writes, ...legacy], updatedBy, Date.now());
   loadedAt = 0;
   await refreshSettings();
   return writes.map((w) => w.key as SettingKey);
