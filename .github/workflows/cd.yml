@@ -1,0 +1,94 @@
+# =============================================================================
+# CD — thin trigger for the Azure deployment of this fork. Gated on "Azure CI"
+# success via workflow_run; maps branch -> env; delegates to deploy-reusable.yml.
+#
+# Prod only for now: main -> Prod (GitHub Environment with required reviewers).
+# Add dev/stage by extending `branches:` and the case below — the reusable
+# workflow and Terraform are already environment-parameterized.
+#
+# workflow_run TRAPS handled here (devops skill references/pipeline.md):
+#  1. github.sha is the DEFAULT-BRANCH head on workflow_run — use head_sha.
+#  2. Concurrency keys on head_branch, not github.ref; never cancel a live deploy.
+#  3. GitHub reads this file from the DEFAULT branch — edits apply once on main.
+#  4. workflow_run also fires for pull_request CI runs — require event == push.
+# =============================================================================
+name: CD
+
+on:
+  workflow_run:
+    workflows: ["Azure CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [Prod]
+        default: Prod
+      image_tag:
+        description: Optional image tag to deploy (defaults to <env>-<sha7>)
+        type: string
+        required: false
+
+concurrency:
+  group: cd-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  setup:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
+    runs-on: ubuntu-latest
+    outputs:
+      environment: ${{ steps.map.outputs.environment }}
+      tf_environment: ${{ steps.map.outputs.tf_environment }}
+      head_sha: ${{ steps.map.outputs.head_sha }}
+      image_tag: ${{ steps.map.outputs.image_tag }}
+    steps:
+      - id: map
+        env:
+          EVENT: ${{ github.event_name }}
+          DISPATCH_ENV: ${{ inputs.environment }}
+          DISPATCH_TAG: ${{ inputs.image_tag }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            ENVIRONMENT="$DISPATCH_ENV"
+            HEAD_SHA="$SHA"
+          else
+            HEAD_SHA="$RUN_SHA" # TRAP #1
+            case "$RUN_BRANCH" in
+              main) ENVIRONMENT=Prod ;;
+              *) echo "::error::Unmapped branch $RUN_BRANCH"; exit 1 ;;
+            esac
+          fi
+          case "$ENVIRONMENT" in
+            Prod) TF_ENV=prod ;;
+            *) echo "::error::Unknown environment $ENVIRONMENT"; exit 1 ;;
+          esac
+          TAG="${DISPATCH_TAG:-}"
+          [ -z "$TAG" ] && TAG="${TF_ENV}-${HEAD_SHA:0:7}"
+          {
+            echo "environment=$ENVIRONMENT"
+            echo "tf_environment=$TF_ENV"
+            echo "head_sha=$HEAD_SHA"
+            echo "image_tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+          echo "Deploying $ENVIRONMENT @ $HEAD_SHA (tag $TAG)"
+
+  deploy:
+    needs: setup
+    uses: ./.github/workflows/deploy-reusable.yml
+    with:
+      environment: ${{ needs.setup.outputs.environment }}
+      tf_environment: ${{ needs.setup.outputs.tf_environment }}
+      image_tag: ${{ needs.setup.outputs.image_tag }}
+      head_sha: ${{ needs.setup.outputs.head_sha }}
+    secrets: inherit

@@ -1,0 +1,29 @@
+# Gitleaks config — install at the REPO ROOT (gitleaks / gitleaks-action auto-load it).
+# Keeps all default rules; allowlists known-public false positives that the bootstrap
+# (and a typical Azure repo) trip on. Verify after edits:  gitleaks git . --no-banner
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public false positives + the gitignored local secrets store"
+regexTarget = "match"
+regexes = [
+  # Azure BUILT-IN role definition IDs — public, documented GUIDs (in bootstrap.ps1 $Role),
+  # NOT secrets. gitleaks' generic-api-key rule otherwise flags them.
+  '''b24988ac-6180-42a0-ab88-20f7382dd24c''', # Contributor
+  '''18d7d88d-d35e-4fb5-a5c3-7773c20a72d9''', # User Access Administrator
+  '''ba92f5b4-2d11-453d-a403-e96b0029c9fe''', # Storage Blob Data Contributor
+  '''8311e382-0749-4cb8-b61a-304f252e45ec''', # AcrPush
+  # add other built-in role ids you reference (AcrPull, Key Vault Secrets User/Officer, ...)
+
+  # PUBLISHABLE client keys committed in tfvars app_config / PUBLIC_* (browser-exposed by
+  # design — NOT secrets; real server keys stay in Key Vault). Add the exact values, e.g.:
+  #   '''phc_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx''', # PostHog project key (PUBLIC_POSTHOG_KEY)
+  #   '''hbp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx''',     # Honeybadger JS key (PUBLIC_HONEYBADGER_API_KEY)
+]
+paths = [
+  '''\.secrets/''', # local-only secrets store (gitignored, never committed) — don't scan
+  # Upstream (lexmount/artifact-site) test fixtures: SQL dumps whose migration
+  # checksums trip generic-api-key. Not secrets; not our files.
+  '''^test/fixtures/''',
+]

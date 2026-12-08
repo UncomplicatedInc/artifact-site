@@ -1,0 +1,322 @@
+# =============================================================================
+# deploy-reusable.yml — the single deploy implementation (workflow_call) for the
+# Azure deployment of this fork. cd.yml maps branch -> env and calls this.
+#
+# From the devops skill template, adapted for artifact-site:
+#   * ONE container app (Next.js UI + API on :4300) — no separate API image.
+#   * No migration step: the app migrates its own schema on startup, and the
+#     startup probe (infra/terraform) gives it time to.
+#   * Database URL comes from the SHARED UncomplicatedTools Postgres stack
+#     (uncomplicated-infra repo), copied into this project's Key Vault by Terraform.
+#
+# Config sources (GitHub -> Azure; never baked into the image):
+#   vars.WEB_DOMAIN            -> custom domain + ARTIFACT_PUBLIC_URL=https://<domain>
+#   vars.GOOGLE_CLIENT_ID      -> ARTIFACT_OIDC_CLIENT_ID          (plain env)
+#   vars.ARTIFACT_ADMIN_EMAILS -> ARTIFACT_ADMIN_EMAILS            (plain env)
+#   secrets.GOOGLE_CLIENT_SECRET -> Key Vault -> ARTIFACT_OIDC_CLIENT_SECRET
+#   vars.CLOUDFLARE_ZONE_ID / secrets.CLOUDFLARE_API_TOKEN -> DNS records
+# =============================================================================
+name: deploy-reusable
+
+on:
+  workflow_call:
+    inputs:
+      environment: { required: true, type: string } # Prod (GitHub Environment)
+      tf_environment: { required: true, type: string } # prod
+      image_tag: { required: true, type: string } # e.g. prod-1a2b3c4
+      head_sha: { required: true, type: string }
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  # ---- PROJECT VARIABLES ---------------------------------------------------
+  PROJECT_CODE: artifacts # lowercase code used in image/acr/kv/app names
+  PROJECT_CODE_PASCAL: Artifacts # PascalCase code used in RG names (bootstrap checks this)
+  TERRAFORM_DIR: infra/terraform
+  # Derived names (see the devops skill's references/naming.md):
+  #   ACR = artifactsprodacr, TF state = artifactsprodtfstate (in Artifacts-Prod-RG)
+  #   Image repo = artifacts-web
+  # ---------------------------------------------------------------------------
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }} # Prod = required reviewers
+    env:
+      TF_ENV: ${{ inputs.tf_environment }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      ACR_NAME: ${{ vars.ACR_NAME }}
+      PROD_RG: ${{ vars.TF_STATE_RG }}
+      TFSTATE_SA: ${{ vars.TF_STATE_ACCOUNT }}
+      LOCATION: ${{ vars.AZURE_REGION || 'centralus' }}
+      # OIDC / Terraform auth (ids are non-secret vars set by infra/bootstrap.ps1)
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      # Terraform inputs from GitHub config (read in BOTH apply phases).
+      TF_VAR_deploy_identity_object_id: ${{ vars.DEPLOY_IDENTITY_OBJECT_ID }}
+      TF_VAR_web_domain: ${{ vars.WEB_DOMAIN }}
+      TF_VAR_cloudflare_zone_id: ${{ vars.CLOUDFLARE_ZONE_ID }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      TF_VAR_oidc_client_id: ${{ vars.GOOGLE_CLIENT_ID }}
+      TF_VAR_admin_emails: ${{ vars.ARTIFACT_ADMIN_EMAILS }}
+      TF_VAR_shared_pg_subscription_id: ${{ vars.SHARED_PG_SUBSCRIPTION_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.head_sha }} # deploy the exact tested commit (TRAP #1)
+
+      - name: Compute resource names
+        run: |
+          {
+            echo "KV_NAME=${PROJECT_CODE}-${TF_ENV}-kv"
+            echo "RG_NAME=${PROJECT_CODE_PASCAL}-${{ inputs.environment }}-RG"
+            echo "WEB_APP=${PROJECT_CODE}-${TF_ENV}-web"
+            echo "CAE_NAME=${PROJECT_CODE_PASCAL}-${{ inputs.environment }}-CAE"
+            echo "IMAGE_REPO=${PROJECT_CODE}-web"
+          } >> "$GITHUB_ENV"
+
+      - name: Check required configuration
+        # Fail before building anything if a bootstrap var is missing. Prints
+        # lengths only, never values.
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in ACR_NAME PROD_RG TFSTATE_SA ARM_CLIENT_ID ARM_TENANT_ID ARM_SUBSCRIPTION_ID TF_VAR_deploy_identity_object_id; do
+            if [ -z "${!v:-}" ]; then echo "::error::$v is empty — run infra/bootstrap.ps1"; missing=1; fi
+          done
+          [ "$missing" = 0 ] || exit 1
+          echo "WEB_DOMAIN length=${#TF_VAR_web_domain} GOOGLE_CLIENT_ID length=${#TF_VAR_oidc_client_id} ADMIN_EMAILS length=${#TF_VAR_admin_emails}"
+          if [ -n "$TF_VAR_web_domain" ] && { [ -z "$TF_VAR_cloudflare_zone_id" ] || [ -z "$TF_VAR_cloudflare_api_token" ]; }; then
+            echo "::error::WEB_DOMAIN is set but CLOUDFLARE_ZONE_ID (var) or CLOUDFLARE_API_TOKEN (secret) is missing"; exit 1
+          fi
+
+      - name: Azure login (OIDC, keyless)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # ---- Build & push the image to the SHARED ACR (no admin creds) ----
+      - name: ACR login (OIDC session)
+        run: az acr login --name "$ACR_NAME"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build & push image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          tags: |
+            ${{ env.ACR_NAME }}.azurecr.io/${{ env.IMAGE_REPO }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+          # No build args: nothing in this app is configured at build time except
+          # ARTIFACT_BASE_PATH, which stays empty (served at the domain root).
+
+      # ---- Terraform: partial backend, per-env state key ----
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform init
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: |
+          init() {
+            terraform init -input=false \
+              -backend-config="resource_group_name=${PROD_RG}" \
+              -backend-config="storage_account_name=${TFSTATE_SA}" \
+              -backend-config="container_name=tfstate" \
+              -backend-config="key=${TF_ENV}.tfstate" \
+              -backend-config="use_oidc=true" \
+              -backend-config="use_azuread_auth=true"
+          }
+          for i in 1 2 3; do
+            init && exit 0
+            echo "terraform init attempt $i failed (transient registry/network?) — retry in 15s"; sleep 15
+          done
+          echo "::error::terraform init failed after retries"; exit 1
+
+      - name: Write common Terraform args
+        run: |
+          {
+            echo "-var-file=envs/${TF_ENV}/terraform.tfvars"
+            echo "-var=project_code=${PROJECT_CODE_PASCAL}"
+            echo "-var=subscription_id=${ARM_SUBSCRIPTION_ID}"
+            echo "-var=tenant_id=${ARM_TENANT_ID}"
+            echo "-var=location=${LOCATION}"
+            echo "-var=shared_acr_name=${ACR_NAME}"
+            echo "-var=shared_acr_resource_group=${PROD_RG}"
+            echo "-var=web_image=${ACR_NAME}.azurecr.io/${IMAGE_REPO}:${IMAGE_TAG}"
+          } > "$RUNNER_TEMP/tfargs"
+
+      # PHASE 1: Key Vault + secret seeds first, so the app (which references KV
+      # secret URLs validated at create time) has something to bind to.
+      - name: Terraform apply (phase 1 — Key Vault + secret seeds)
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: |
+          mapfile -t ARGS < "$RUNNER_TEMP/tfargs"
+          terraform apply -input=false -auto-approve "${ARGS[@]}" -target=module.keyvault
+
+      - name: Re-auth az (OIDC assertion ~5 min; phase-1 apply can outlast it)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # GitHub-synced secrets -> Key Vault. File writes (never on argv), no-op on
+      # empty so an unset GitHub secret never blanks a live value.
+      - name: Sync secrets into Key Vault
+        env:
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          sync() {
+            local name="$1" value="$2"
+            if [ -z "$value" ]; then echo "skip $name (empty — leaving KV as-is)"; return 0; fi
+            echo "::add-mask::$value"
+            local f; f="$(mktemp)"; printf '%s' "$value" > "$f"
+            az keyvault secret set --vault-name "$KV_NAME" --name "$name" --file "$f" --output none
+            rm -f "$f"
+            echo "synced $name"
+          }
+          sync "artifact-oidc-client-secret" "${GOOGLE_CLIENT_SECRET:-}"
+
+      # Unbind any hostname that is no longer the desired WEB_DOMAIN, so a domain
+      # change can't deadlock on CertificateInUse during phase 2.
+      - name: Reconcile custom domains (unbind stale)
+        run: |
+          set -euo pipefail
+          az containerapp show -n "$WEB_APP" -g "$RG_NAME" >/dev/null 2>&1 || { echo "first deploy — nothing to reconcile"; exit 0; }
+          for h in $(az containerapp hostname list -n "$WEB_APP" -g "$RG_NAME" --query "[].name" -o tsv); do
+            if [ "$h" != "${TF_VAR_web_domain}" ]; then
+              echo "unbinding stale custom domain $h (want: ${TF_VAR_web_domain:-none})"
+              az containerapp hostname delete -n "$WEB_APP" -g "$RG_NAME" --hostname "$h" --yes || true
+            fi
+          done
+
+      # PHASE 2: everything (storage, env storage, app, DNS + managed cert).
+      - name: Terraform apply (phase 2 — full)
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: |
+          mapfile -t ARGS < "$RUNNER_TEMP/tfargs"
+          terraform apply -input=false -auto-approve "${ARGS[@]}"
+
+      - name: Capture outputs
+        id: tf
+        working-directory: ${{ env.TERRAFORM_DIR }}
+        run: |
+          {
+            echo "web_fqdn=$(terraform output -raw web_fqdn)"
+            echo "public_url=$(terraform output -raw public_url)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Re-auth az (phase-2 apply can outlast the OIDC assertion)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Terraform adds the hostname + issues the managed cert but Azure does not
+      # bind them; do it here. Idempotent. Cert name = <fqdn dots->dashes>-cert.
+      - name: Bind managed certificate to custom domain
+        run: |
+          set -euo pipefail
+          for h in $(az containerapp hostname list -n "$WEB_APP" -g "$RG_NAME" --query "[].name" -o tsv); do
+            cert="$(echo "$h" | tr '.' '-')-cert"
+            echo "binding $h -> $cert"
+            az containerapp hostname bind --hostname "$h" -n "$WEB_APP" -g "$RG_NAME" -e "$CAE_NAME" -c "$cert"
+          done
+
+      # A UNIQUE revision suffix per run guarantees a new revision, which is what
+      # re-resolves Key Vault references (a rotated Google secret or database URL
+      # is NOT picked up by a restart — see the skill's pitfalls).
+      - name: Update container app image
+        run: |
+          set -euo pipefail
+          az containerapp update -n "$WEB_APP" -g "$RG_NAME" \
+            --image "${ACR_NAME}.azurecr.io/${IMAGE_REPO}:${IMAGE_TAG}" \
+            --revision-suffix "r${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
+            --output none
+
+      # Polls the REVISION by name (not the hostname, which keeps answering from
+      # the previous revision while a bad one crash-loops).
+      - name: Wait for revision health
+        run: |
+          set -euo pipefail
+          revision="$(az containerapp show -n "$WEB_APP" -g "$RG_NAME" --query properties.latestRevisionName -o tsv)"
+          echo "waiting on revision $revision"
+          for i in $(seq 1 36); do
+            read -r health running traffic <<<"$(az containerapp revision show \
+              -n "$WEB_APP" -g "$RG_NAME" --revision "$revision" \
+              --query '[properties.healthState, properties.runningState, properties.trafficWeight]' -o tsv \
+              | tr '\n' ' ')"
+            echo "attempt $i: health=$health running=$running traffic=$traffic"
+            case "$running" in
+              Running|ScaledToZero)
+                if [ "$health" = "Healthy" ] && [ "$traffic" = "100" ]; then
+                  echo "revision $revision is healthy and serving 100% of traffic"; exit 0
+                fi ;;
+              Failed|Degraded)
+                echo "::error::revision $revision entered $running"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::revision $revision never became healthy AND took 100% of traffic"; exit 1
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          base="https://${{ steps.tf.outputs.web_fqdn }}"
+          curl -fsS --retry 3 --retry-delay 5 "$base/api/auth/me" >/dev/null
+          curl -fsS --retry 3 --retry-delay 5 "$base/" >/dev/null
+          echo "smoke OK on $base"
+          # The custom domain can lag on the very first deploy while the managed
+          # certificate is issued — report it, don't fail the deploy over it.
+          if [ -n "${TF_VAR_web_domain}" ]; then
+            if curl -fsS --max-time 15 "https://${TF_VAR_web_domain}/api/auth/me" >/dev/null; then
+              echo "custom domain OK: https://${TF_VAR_web_domain}"
+            else
+              echo "::warning::https://${TF_VAR_web_domain} not answering yet (certificate issuance / DNS can take a few minutes on first deploy)"
+            fi
+          fi
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          set -euo pipefail
+          echo "::warning::Deploy failed — rolling back to the last known-good image"
+          LAST_GOOD="${ACR_NAME}.azurecr.io/${IMAGE_REPO}:${TF_ENV}-latest"
+          if ! az acr repository show-tags --name "$ACR_NAME" --repository "$IMAGE_REPO" -o tsv 2>/dev/null | grep -qx "${TF_ENV}-latest"; then
+            echo "no ${TF_ENV}-latest for $IMAGE_REPO — nothing known-good to roll back to"; exit 0
+          fi
+          if az containerapp update -n "$WEB_APP" -g "$RG_NAME" --image "$LAST_GOOD" --output none; then
+            echo "::warning::Rolled $WEB_APP back to ${TF_ENV}-latest. Terraform still records the failed image; redeploy a good commit to converge."
+          else
+            echo "::warning::could not roll $WEB_APP back to $LAST_GOOD"
+          fi
+
+      # Only move <env>-latest after a fully green deploy — it is the rollback target.
+      - name: Retag on success
+        if: success()
+        run: |
+          az acr import --name "$ACR_NAME" --force \
+            --source "${ACR_NAME}.azurecr.io/${IMAGE_REPO}:${IMAGE_TAG}" \
+            --image "${IMAGE_REPO}:${TF_ENV}-latest"
+
+      - name: Notify deploy (Honeybadger)
+        if: success() && env.HONEYBADGER_API_KEY != ''
+        env:
+          HONEYBADGER_API_KEY: ${{ secrets.HONEYBADGER_API_KEY }}
+        uses: honeybadger-io/github-notify-deploy-action@6c1f2e7d10bad73c5925f5cd8524da1107f9882d # v1.1.0
+        with:
+          api_key: ${{ secrets.HONEYBADGER_API_KEY }}
+          environment: production
