@@ -14,7 +14,11 @@ regexes = [
   '''18d7d88d-d35e-4fb5-a5c3-7773c20a72d9''', # User Access Administrator
   '''ba92f5b4-2d11-453d-a403-e96b0029c9fe''', # Storage Blob Data Contributor
   '''8311e382-0749-4cb8-b61a-304f252e45ec''', # AcrPush
-  # add other built-in role ids you reference (AcrPull, Key Vault Secrets User/Officer, ...)
+  '''7f951dda-4ed3-4680-a7ca-43fe172d538d''', # AcrPull
+  '''4633458b-17de-408a-b874-0445c86b69e6''', # Key Vault Secrets User
+  '''b86a8fe4-44ce-4948-aee5-eccb2c155cd7''', # Key Vault Secrets Officer
+  '''f58310d9-a9f6-439a-9e8d-f62e7b41a168''', # Role Based Access Control Administrator
+  '''acdd72a7-3385-48ef-bd42-f606fba81ae7''', # Reader
 
   # PUBLISHABLE client keys committed in tfvars app_config / PUBLIC_* (browser-exposed by
   # design — NOT secrets; real server keys stay in Key Vault). Add the exact values, e.g.:
