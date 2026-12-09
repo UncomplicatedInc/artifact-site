@@ -53,6 +53,9 @@ export interface PolicySettings {
   brandName: string;
   brandLogoUrl: string;
   signInLabel: string;
+  signInTitle: string;
+  signInMessage: string;
+  rewriteRootPaths: "on" | "off";
   oauthAppSchemes: string;
 }
 export type SettingKey = keyof PolicySettings;
@@ -90,6 +93,8 @@ function textFromEnv(name: string, def: { maxLength: number; check?: (value: str
 const BRAND_NAME = { maxLength: 60 } as const;
 const BRAND_LOGO = { maxLength: 500, check: logoUrlProblem } as const;
 const SIGN_IN_LABEL = { maxLength: 80 } as const;
+const SIGN_IN_TITLE = { maxLength: 120 } as const;
+const SIGN_IN_MESSAGE = { maxLength: 600 } as const;
 
 const HOSTNAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const URL_SCHEME = /^[a-z][a-z0-9+.-]{0,63}$/;
@@ -113,6 +118,9 @@ export const SETTINGS: { [K in SettingKey]: Kind & { env: string; fromEnv: () =>
   brandName: { kind: "text", ...BRAND_NAME, env: "ARTIFACT_BRAND_NAME", fromEnv: () => textFromEnv("ARTIFACT_BRAND_NAME", BRAND_NAME) },
   brandLogoUrl: { kind: "text", ...BRAND_LOGO, env: "ARTIFACT_BRAND_LOGO_URL", fromEnv: () => textFromEnv("ARTIFACT_BRAND_LOGO_URL", BRAND_LOGO) },
   signInLabel: { kind: "text", ...SIGN_IN_LABEL, env: "ARTIFACT_SIGN_IN_LABEL", fromEnv: () => textFromEnv("ARTIFACT_SIGN_IN_LABEL", SIGN_IN_LABEL) },
+  signInTitle: { kind: "text", ...SIGN_IN_TITLE, env: "ARTIFACT_SIGN_IN_TITLE", fromEnv: () => textFromEnv("ARTIFACT_SIGN_IN_TITLE", SIGN_IN_TITLE) },
+  signInMessage: { kind: "text", ...SIGN_IN_MESSAGE, env: "ARTIFACT_SIGN_IN_MESSAGE", fromEnv: () => textFromEnv("ARTIFACT_SIGN_IN_MESSAGE", SIGN_IN_MESSAGE) },
+  rewriteRootPaths: { kind: "enum", options: ["on", "off"], env: "ARTIFACT_REWRITE_ROOT_PATHS", fromEnv: () => (config.rewriteRootPaths ? "on" : "off") },
 };
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
 
@@ -209,6 +217,11 @@ function policyView(refresh: boolean) {
     get anonymousSites(): AnonymousSites { return setting("anonymousSites", refresh); },
     get defaultVisibility(): Visibility { return setting("defaultVisibility", refresh); },
     get requireSignIn(): boolean { return setting("requireSignIn", refresh) === "on"; },
+    get rewriteRootPaths(): boolean { return setting("rewriteRootPaths", refresh) === "on"; },
+    /** The sign-in prompt's own heading and message (empty = the stock, translated wording). */
+    get signInPrompt(): { title: string; message: string } {
+      return { title: setting("signInTitle", refresh), message: setting("signInMessage", refresh) };
+    },
     get branding(): { name: string; logoUrl: string; signInLabel: string } {
       return { name: setting("brandName", refresh), logoUrl: setting("brandLogoUrl", refresh), signInLabel: setting("signInLabel", refresh) };
     },

@@ -23,6 +23,7 @@ import { previewBaseHref } from "@/lib/preview-key";
 import { getStorage } from "@/lib/storage";
 import { markEditableText, scriptPrecedesHead } from "@/lib/text-writeback";
 import type { Site, Version } from "@/lib/types";
+import { pageBaseHref } from "@/lib/root-paths";
 
 /** Why the frame could not be built. `code` is what the client keys its fallback UI on. */
 export type EditFrameRefusal = {
@@ -111,7 +112,9 @@ export async function buildEditFrame(
     // through the path — the same mechanism as the main preview (lib/preview-key).
     injectVisualEditor(
       markEditableText(html),
-      previewBaseHref(slug, resourceKey),
+      // The entry's own folder, as in the preview (lib/root-paths), so a nested entry's relative
+      // assets resolve in the editor too.
+      pageBaseHref(previewBaseHref(slug, resourceKey), entry),
       nonce,
     ),
     config.cspConnectSrc,

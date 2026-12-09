@@ -13,6 +13,18 @@ versions follow semver. Tagging `vX.Y.Z` publishes `ghcr.io/lexmount/artifact-si
   an account.
   `ARTIFACT_HOME_REQUIRES_SIGN_IN` (its earlier name) is still honoured, with a deprecation
   warning, and a console value saved under the old key still applies.
+- Give every HTML page of an uploaded folder or archive a `<base>` at its own folder, so
+  `./style.css` and `../shared.css` in a nested page, and a nested entry page's own assets,
+  resolve as on any web server. Sites written for the earlier "relative to the site root" rule
+  keep working: a nested request that misses falls back to the same path with leading folders
+  dropped.
+- Add an opt-in `rewriteRootPaths` setting (`ARTIFACT_REWRITE_ROOT_PATHS=on`, also in
+  /admin/settings): root-absolute references such as `/assets/app.js` in served HTML and CSS
+  point at the artifact's own file when that file was uploaded, so default Vite and CRA builds
+  work without rebuilding. The stored upload is not modified.
+- Make the "require sign-in" prompt's heading and message configurable
+  (`ARTIFACT_SIGN_IN_TITLE`, `ARTIFACT_SIGN_IN_MESSAGE`, also in /admin/settings); `{brand}` in
+  either is replaced by the brand name. Empty keeps the stock, translated wording.
 - Add branding settings (`ARTIFACT_BRAND_NAME`, `ARTIFACT_BRAND_LOGO_URL`,
   `ARTIFACT_SIGN_IN_LABEL`, also in /admin/settings) applied to the header, footer, viewer
   header, page titles, link previews, the sign-in prompts and both passcode pages.
