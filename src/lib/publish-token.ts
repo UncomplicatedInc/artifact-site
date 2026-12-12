@@ -7,7 +7,7 @@
 //
 // Secrets follow the session model exactly: the bearer secret exists in the response once, the DB
 // stores sha256 only, and the sha256 IS the row id.
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { sha256hex } from "@/lib/crypto";
 
 /** Recognizable prefix so logs, greps and the Authorization parser can tell it apart from the
@@ -26,9 +26,9 @@ export function createDeviceCode(): string {
 const USER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789";
 
 export function createUserCode(): string {
-  const bytes = randomBytes(8);
   let code = "";
-  for (let i = 0; i < 8; i++) code += USER_CODE_ALPHABET[bytes[i] % USER_CODE_ALPHABET.length];
+  // randomInt rejects out-of-range draws, so every letter is equally likely (no modulo bias).
+  for (let i = 0; i < 8; i++) code += USER_CODE_ALPHABET[randomInt(USER_CODE_ALPHABET.length)];
   return code.slice(0, 4) + "-" + code.slice(4);
 }
 
