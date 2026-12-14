@@ -12,6 +12,7 @@ import "server-only";
 //
 // Tokens, not language: both databases index a pre-tokenised string built here (see tokenize),
 // so search works the same on Postgres and SQLite and needs no extension for Chinese.
+import { html as html5, parse, type DefaultTreeAdapterTypes } from "parse5";
 import { afterResponse, flushAfterResponseForTests } from "@/lib/after-response";
 import { getSite, getSiteText, getVersion, listSitesNeedingText, updateSiteTextTitle, upsertSiteText, SITE_TEXT_EXTRACTOR_VERSION, type SearchToken } from "@/lib/db";
 import { getStorage } from "@/lib/storage";
@@ -169,8 +170,11 @@ export function queryTokens(query: string): SearchToken[] {
 
 // ---- extraction -----------------------------------------------------------------------------
 
-const DROP_ELEMENTS = /<(script|style|noscript|template|svg|head)\b[\s\S]*?<\/\1\s*>/gi;
-const BLOCK_TAGS = /<\/?(p|div|br|li|ul|ol|h[1-6]|tr|td|th|table|section|article|header|footer|nav|main|aside|blockquote|pre|hr|dt|dd|figure|figcaption|summary|details)\b[^>]*>/gi;
+// Subtrees that are never prose. The HTML parser decides where each one ends — unclosed, nested or
+// malformed markup included — exactly as a browser would; no pattern over the raw markup does.
+const NON_PROSE = new Set(["script", "style", "noscript", "template", "svg", "head"]);
+const BLOCK_ELEMENTS = new Set(["p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th", "table", "thead", "tbody", "tfoot", "section", "article", "header", "footer", "nav", "main", "aside", "blockquote", "pre", "hr", "dt", "dd", "figure", "figcaption", "summary", "details"]);
+type HtmlNode = DefaultTreeAdapterTypes.Node;
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ensp: " ", emsp: " ", hellip: "…", mdash: "—", ndash: "–", laquo: "«", raquo: "»", copy: "©" };
 
 function decodeEntities(s: string): string {
@@ -189,17 +193,39 @@ function collapse(s: string): string {
 
 /** Readable text of an HTML document: title and meta description first, then the body prose. */
 export function htmlToText(html: string): string {
-  const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "";
-  const description = html.match(/<meta\s+[^>]*name=["']description["'][^>]*content=["']([^"']*)["']/i)?.[1]
-    ?? html.match(/<meta\s+[^>]*content=["']([^"']*)["'][^>]*name=["']description["']/i)?.[1] ?? "";
-  const body = html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(DROP_ELEMENTS, " ")
-    .replace(BLOCK_TAGS, "\n")
-    .replace(/<[^>]+>/g, " ");
-  const head = [title, description].map((s) => collapse(decodeEntities(s))).filter(Boolean).join("\n");
-  const prose = collapse(decodeEntities(body));
-  return [head, prose].filter(Boolean).join("\n\n");
+  let title: string | null = null;
+  let description: string | null = null;
+  let text = "";
+  // Iterative, so a deeply nested page cannot exhaust the stack. A string on the stack is the
+  // separator owed after an element's children; text and attribute values arrive entity-decoded.
+  const stack: Array<{ node: HtmlNode; prose: boolean } | string> = [{ node: parse(html), prose: true }];
+  while (stack.length) {
+    const item = stack.pop()!;
+    if (typeof item === "string") { text += item; continue; }
+    const { node } = item;
+    let prose = item.prose;
+    if (node.nodeName === "#text") { if (prose) text += (node as DefaultTreeAdapterTypes.TextNode).value; continue; }
+    if (node.nodeName === "#comment") { if (prose) text += " "; continue; }
+    if (!("childNodes" in node)) continue;
+    if ("tagName" in node) {
+      const attr = (name: string) => node.attrs.find((a) => a.name === name)?.value;
+      if (node.namespaceURI === html5.NS.HTML) {
+        if (node.tagName === "title" && title === null) title = node.childNodes.map((c) => ("value" in c ? c.value : "")).join("");
+        if (node.tagName === "meta" && description === null && attr("name")?.toLowerCase() === "description") description = attr("content") ?? null;
+      }
+      if (NON_PROSE.has(node.tagName)) prose = false;
+      if (prose) {
+        const sep = BLOCK_ELEMENTS.has(node.tagName) ? "\n" : " ";
+        text += sep;
+        stack.push(sep);
+      }
+    }
+    for (let i = node.childNodes.length - 1; i >= 0; i--) stack.push({ node: node.childNodes[i], prose });
+  }
+  // The parser decodes &nbsp; / &ensp; / &emsp; to their own characters; the text has always had plain spaces.
+  const plain = (s: string) => collapse(s.replace(/[\u00a0\u2002\u2003]/g, " "));
+  const head = [title ?? "", description ?? ""].map(plain).filter(Boolean).join("\n");
+  return [head, plain(text)].filter(Boolean).join("\n\n");
 }
 
 /** Text of a pdf, page by page. pdf.js is already a dependency (the viewer); its legacy build runs in Node. */
@@ -248,13 +274,57 @@ export function officeToText(bytes: Uint8Array, format: "docx" | "pptx"): string
   const texts: string[] = [];
   for (const part of parts) {
     const xml = new TextDecoder().decode(part.bytes);
-    texts.push(collapse(decodeEntities(xml
-      .replace(/<\/(w|a):p>/g, "\n")
-      .replace(/<w:tab\/>/g, "\t")
-      .replace(/<(w|a):br\/?>/g, "\n")
-      .replace(/<[^>]+>/g, ""))));
+    texts.push(collapse(officeXmlText(xml)));
   }
   return texts.filter(Boolean).join("\n\n");
+}
+
+/**
+ * The character data of an Office XML part, in one forward scan: comments, processing instructions
+ * and every tag (up to the first `>` outside a quoted attribute value) are skipped whole, a
+ * construct left unterminated at the end of the part is dropped, and only the text between tags is
+ * entity-decoded — so no markup is ever rebuilt from what a strip left behind. A paragraph end or
+ * a break is a newline, a run's tab a tab.
+ */
+function officeXmlText(xml: string): string {
+  let out = "";
+  let at = 0;
+  while (at < xml.length) {
+    const lt = xml.indexOf("<", at);
+    out += decodeEntities(xml.slice(at, lt < 0 ? xml.length : lt));
+    if (lt < 0) break;
+    const closer = xml.startsWith("<!--", lt) ? "-->" : xml.startsWith("<![CDATA[", lt) ? "]]>" : xml.startsWith("<?", lt) ? "?>" : null;
+    if (closer) {
+      const end = xml.indexOf(closer, lt + 2);
+      if (end < 0) break;
+      if (closer === "]]>") out += xml.slice(lt + 9, end); // CDATA is literal text
+      at = end + closer.length;
+      continue;
+    }
+    // A DOCTYPE's internal subset ([...]) holds declarations, comments and processing instructions
+    // whose `>` never ends the DOCTYPE; only the `>` after its closing `]` does.
+    const doctype = xml.startsWith("<!DOCTYPE", lt);
+    let end = lt + 1;
+    for (let quote = "", subset = false; end < xml.length; end++) {
+      const c = xml[end];
+      if (quote) { if (c === quote) quote = ""; continue; }
+      const nested = subset ? (xml.startsWith("<!--", end) ? "-->" : xml.startsWith("<?", end) ? "?>" : null) : null;
+      if (nested) {
+        const close = xml.indexOf(nested, end + 2);
+        if (close < 0) { end = xml.length; break; }
+        end = close + nested.length - 1;
+      } else if (c === "\"" || c === "'") quote = c;
+      else if (doctype && c === "[") subset = true;
+      else if (subset && c === "]") subset = false;
+      else if (c === ">" && !subset) break;
+    }
+    if (end >= xml.length) break;
+    const tag = xml.slice(lt + 1, end);
+    if (/^\/(w|a):p$/.test(tag) || /^(w|a):br\/?$/.test(tag)) out += "\n";
+    else if (tag === "w:tab/") out += "\t";
+    at = end + 1;
+  }
+  return out;
 }
 
 export interface TextSource {

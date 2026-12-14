@@ -5,6 +5,9 @@ versions follow semver. Tagging `vX.Y.Z` publishes `ghcr.io/lexmount/artifact-si
 
 ## Unreleased
 
+- Improve text extraction from HTML, Word documents, and PowerPoint slides. Existing
+  search text is refreshed by the normal indexing process.
+
 - Add an opt-in "require sign-in" setting (`ARTIFACT_REQUIRE_SIGN_IN=on`, also in
   /admin/settings): visitors who are not signed in see only a sign-in prompt on the application's
   pages (home, Explore, My artifacts, the agent guide, notifications, publishing), the header and

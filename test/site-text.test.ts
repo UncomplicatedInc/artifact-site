@@ -196,6 +196,12 @@ describe("extractors", () => {
     expect(officeToText(pptx, "pptx")).toBe("Two\n\nTen");
   });
 
+  it("officeToText preserves literal character data in a document run", () => {
+    const xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t><![CDATA[Research & Development]]></w:t></w:r></w:p></w:body></w:document>';
+    const docx = zipSync({ "word/document.xml": u8(xml) });
+    expect(officeToText(docx, "docx")).toBe("Research & Development");
+  });
+
   it("officeToText inflates only the text parts, and refuses a document part that inflates past the cap", () => {
     // Media in the archive is never inflated: an entry that would be corrupt if touched is skipped.
     const withMedia = zipSync({ "word/document.xml": u8("<w:p><w:t>hello</w:t></w:p>"), "word/media/image1.png": new Uint8Array(1024) });
@@ -472,6 +478,17 @@ describe("the index follows the current version", () => {
     else expect(await backfillSiteTexts({ limit: 5 })).toMatchObject({ indexed: 1, remaining: 0 });
     expect((await searchSites({ userId: owner }, "recovered quarterly", 10)).map((r) => r.slug)).toEqual([site.slug]);
     expect(await backfillSiteTexts({ limit: 5 })).toMatchObject({ indexed: 0, remaining: 0 });
+  });
+
+  it.each(["read", "backfill"])("%s refreshes a cached body from extractor revision 1", async (via) => {
+    const owner = await user();
+    const { site } = await createSite({ mode: "paste", html: page("Report", "<p>Quarterly results</p>") }, { ownerId: owner });
+    await flushTextIndexForTests();
+    await upsertSiteText({ siteId: site.id, versionId: site.currentVersionId, title: site.title,
+      body: "Old summary", titleTokens: tokenize(site.title).join(" "), bodyTokens: "old summary", extractedAt: Date.now(), extractorVersion: 1 });
+    if (via === "read") await siteTextOf(site.id, site.currentVersionId);
+    else await backfillSiteTexts({ limit: 5 });
+    expect((await getSiteText(site.id))?.body).toContain("Quarterly results");
   });
 
   it("backfill indexes sites the index never saw, freshest first, and a failed extraction is recorded rather than retried forever", async () => {
