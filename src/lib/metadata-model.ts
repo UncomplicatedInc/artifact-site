@@ -362,7 +362,8 @@ export interface AdminUserQuery {
 /** What lib/site-text stores for a site's current version. Tokens are pre-computed there (see tokenize). */
 // Revision 1 repairs the PDF worker packaging failure. Older cached bodies are re-extracted
 // lazily; this also gives future extractor fixes a bounded backfill instead of a startup scan.
-export const SITE_TEXT_EXTRACTOR_VERSION = 1;
+// Revision 2 replaces regex tag stripping with parsing, so bodies that leaked hidden markup are rebuilt.
+export const SITE_TEXT_EXTRACTOR_VERSION = 2;
 export interface SiteTextWrite {
   siteId: string; versionId: string; title: string; body: string;
   titleTokens: string; bodyTokens: string; extractedAt: number; extractorVersion: number;
