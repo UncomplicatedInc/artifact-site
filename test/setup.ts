@@ -6,6 +6,7 @@
 // live bucket). `??=` keeps an explicit value from the shell — that is how the Postgres
 // integration test opts in. lib/config.sqliteAllowed still checks VITEST itself, on purpose: it
 // refuses sqlite outside the runner, and an env variable cannot be its own proof.
+import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
 import path from "node:path";
 import { vi } from "vitest";
@@ -20,6 +21,10 @@ process.env.ARTIFACT_DB_DRIVER ??= "sqlite";
 process.env.ARTIFACT_STORAGE_DRIVER ??= "local";
 // Existing fixture suites exercise publicly readable artifacts. Default-policy tests unset this override.
 process.env.ARTIFACT_DEFAULT_VISIBILITY = "public";
+// Main-link passcodes need two distinct operator keys. Synthetic, random per run, never real
+// material; cases that test missing or changed keys override them with vi.stubEnv.
+process.env.ARTIFACT_PASSCODE_RECOVERY_KEY = randomBytes(32).toString("hex");
+process.env.ARTIFACT_PASSCODE_COOKIE_KEY = randomBytes(32).toString("hex");
 delete process.env.PUBLISH_API_TOKEN;
 delete process.env.CSP_CONNECT_SRC;
 // One shared directory for every test file — which is why vitest.config.ts runs files serially.

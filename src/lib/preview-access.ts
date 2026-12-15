@@ -7,7 +7,9 @@ import { databaseRoleAllows, everyoneRole } from "@/lib/role-bindings";
 import { readerVersionAllowed } from "@/lib/version-access";
 import { managementReason } from "@/lib/management-reason";
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
+import { safeEqual } from "@/lib/crypto";
+import { mainPasscodeKeys } from "@/lib/main-passcode-keys";
 import {
   rbacQuery,
   getShare,
@@ -52,6 +54,22 @@ function fingerprint(share: ShareRow): string {
     )
     .digest("hex");
 }
+// Passcode-derived preview access lasts only as long as the admission trust it came from. The
+// binding is keyed with the current admission-cookie key (never the recovery key), under its own
+// label so it cannot stand in for a cookie proof. Changing the cookie key, or any grant issued
+// without a binding (including every grant from before the stored passcode key was retired),
+// ends that access at once: there is no grace period. Without usable keys, nothing binds.
+function mainPasscodeBinding(siteId: string, passcodeId: string): string | null {
+  try {
+    return createHmac("sha256", mainPasscodeKeys().cookie).update(`main-passcode-preview-v1|${siteId}|${passcodeId}`).digest("base64url");
+  } catch {
+    return null;
+  }
+}
+function mainPasscodeBindingValid(siteId: string, passcodeId: string, binding: unknown): boolean {
+  const expected = mainPasscodeBinding(siteId, passcodeId);
+  return typeof binding === "string" && expected !== null && safeEqual(binding, expected);
+}
 export async function authorizePreview(
   request: Request,
   site: Site,
@@ -89,6 +107,7 @@ export async function authorizePreview(
       if (share.policy === "login" && !grant.userId) return null;
       if (share.policy === "people" && (!grant.userId || !await sharePeopleAdmit(share.id, grant.userId))) return null;
     } else if (grant.mainPasscodeId) {
+      if (!mainPasscodeBindingValid(site.id, grant.mainPasscodeId, grant.mainPasscodeBinding)) return null;
       if ((await activeMainPasscode(site))?.id !== grant.mainPasscodeId || !readerVersionAllowed(site, grant.versionId)) return null;
     } else if (
       site.visibility === "private" || !(await mainSharingActive(site)) ||
@@ -159,8 +178,9 @@ export async function authorizePreview(
   // viewer grant can independently admit current/official alongside a pinned link.
   const previewShare = share && readerVersionAllowed(site,versionId,share.versionId) ? share : receipt;
   const mainPasscode = authority.source === "main" ? await admittedMainPasscode(request, site) : null;
+  const passcodeBinding = mainPasscode ? mainPasscodeBinding(site.id, mainPasscode.id) : null;
   const grant: PreviewGrant = {
-    ...(mainPasscode ? { mainPasscodeId: mainPasscode.id } : {}),
+    ...(mainPasscode && passcodeBinding ? { mainPasscodeId: mainPasscode.id, mainPasscodeBinding: passcodeBinding } : {}),
     versionId,
     ...(receipt ? {receiptShareId:receipt.id} : {}),
     shareId: previewShare?.id ?? null,

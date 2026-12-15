@@ -1,4 +1,5 @@
-import { managedMainPasscode } from "@/lib/main-passcode";
+import { managedMainPasscode, verifyMainPasscode } from "@/lib/main-passcode";
+import { MainPasscodeKeysUnavailableError } from "@/lib/main-passcode-keys";
 import { resolveSession } from "@/lib/session";
 import { z } from "zod";
 import { getSiteBySlug, rbacQuery } from "@/lib/db";
@@ -11,6 +12,23 @@ import { canSelectOrganization, sharingPolicySchema } from "@/lib/sharing-policy
 import { requirePermission, describePermissions } from "@/lib/authz";
 import { errorResponse, privateJson as json } from "@/app/api/_util";
 type Context = { params: Promise<{ slug: string }> };
+/**
+ * The saved passcode for the manager view. A saved passcode the configured recovery key cannot open
+ * (the key was changed) is refused like a missing key: 503 passcode_keys_unavailable, nothing shown
+ * and nothing changed. Any other failure is rethrown unchanged.
+ */
+async function managerViewPasscode(siteId: string): Promise<string | null> {
+  try {
+    return await managedMainPasscode(siteId);
+  } catch (error) {
+    if (error instanceof MainPasscodeKeysUnavailableError) throw error;
+    const [row] = await rbacQuery("SELECT id,ciphertext FROM main_link_passcodes WHERE site_id=$1", [siteId]);
+    // verifyMainPasscode throws MainPasscodeKeysUnavailableError ("mismatched") when the recovery key
+    // does not open the row; if it opens, the original failure had another cause.
+    if (row) verifyMainPasscode(siteId, { id: String(row.id), ciphertext: String(row.ciphertext) }, "");
+    throw error;
+  }
+}
 export async function GET(request: Request, context: Context) {
   try {
     const site = await getSiteBySlug((await context.params).slug);
@@ -29,7 +47,7 @@ export async function GET(request: Request, context: Context) {
     const [organization] = await rbacQuery("SELECT t.name,u.tenant_id FROM tenants t LEFT JOIN users u ON u.id=$2 WHERE t.id=$1", [site.tenantId, session?.userId ?? null]);
     return json({
       ...(await getSiteSharing(site)),
-      passcode: await managedMainPasscode(site.id),
+      passcode: await managerViewPasscode(site.id),
       organization: { name: String(organization?.name ?? ""), canSelect: canSelectOrganization(organization?.tenant_id as string | undefined, site.tenantId) },
       follow: site.ownerId ? await activeSource(rbacQuery, site) : null,
       links: Number(links.n),
@@ -39,6 +57,7 @@ export async function GET(request: Request, context: Context) {
       ),
     });
   } catch (e) {
+    if (e instanceof MainPasscodeKeysUnavailableError) return json({ error: e.message, code: e.code }, e.statusCode);
     return errorResponse(e);
   }
 }
@@ -59,6 +78,7 @@ export async function PUT(request: Request, context: Context) {
     await requirePermission(request, site, "site.sharing.manage");
     return json({ ...state, passcode: await managedMainPasscode(site.id) });
   } catch (e) {
+    if (e instanceof MainPasscodeKeysUnavailableError) return json({ error: e.message, code: e.code }, e.statusCode);
     return errorResponse(e);
   }
 }

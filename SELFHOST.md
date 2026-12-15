@@ -326,6 +326,48 @@ Preview credentials work without additional configuration. On first use, the ser
 
 Platform administrators can rotate the key in **Administration → Settings → Preview access key**. The console displays the last generation time, never the secret. Rotation is audited and immediately invalidates old preview credentials across all replicas; viewers refresh to obtain new credentials. Share links and login sessions remain valid. Public current-version previews use stable credential-free asset URLs. Include the database in normal backups; restoring an old database also restores its preview key.
 
+### Main-link passcode keys
+
+A main link protected by a passcode needs two keys that you create and keep outside the application:
+
+| Variable | Purpose |
+|---|---|
+| `ARTIFACT_PASSCODE_RECOVERY_KEY` | Encrypts saved passcodes so managers can view them again in the sharing panel |
+| `ARTIFACT_PASSCODE_COOKIE_KEY` | Signs the admission cookie a visitor receives after entering the passcode |
+
+Each is 64 hexadecimal characters (32 bytes); generate each separately, for example with `openssl rand -hex 32`. The two must differ from each other and from `PREVIEW_SIGNING_SECRET`. `make doctor` checks the format and the separation and names only the variables, never their values. The application never generates or stores these keys. `make backup` does not copy `.env`, so keep both keys in your own secret store, apart from database backups. Without the recovery key, saved passcodes cannot be viewed again; without the cookie key, no admission cookie can be checked.
+
+**Missing or unusable keys fail closed.** Passcode protection cannot be turned on or reset (the API answers 503 `passcode_keys_unavailable`), unlocking is refused, existing admission cookies admit no one, and managers cannot view saved passcodes. Other sharing settings keep working and startup is not blocked.
+
+**Changing a key.** A new cookie key ends every admission cookie at once: visitors enter the passcode again, and preview access that came from a passcode admission stops being accepted too. There is no grace period. With a new recovery key, the manager view of a link whose saved passcode that key cannot open answers 503 `passcode_keys_unavailable`, shows no code and changes nothing; new unlocks of that link are refused (503) until its passcode is reset. Visitors who already hold a valid admission cookie stay admitted until the cookie key changes. The reset that has been checked under a new recovery key is the permission-checked API call `PUT /api/sites/<slug>/main-sharing` with `{"action":"reset-passcode"}`, made by someone allowed to manage the link's sharing: it issues a new code that the view then shows. Whether the sharing panel offers that reset while its view is refused has not been checked, so do not rely on it. Neither change affects the other key's role.
+
+#### Upgrading from a release that stored the passcode key in the database
+
+Earlier releases generated the passcode key themselves and kept it in the `main_passcode_secret` table. They also stored an unkeyed hash of each passcode (`main_link_passcodes.passcode_hash`), which a copy of the database alone was enough to reverse. On the first start with both keys configured, migration `0025-main-passcode-recovery-key` runs inside one migration transaction. It first checks that every saved passcode can be read, then re-encrypts each under `ARTIFACT_PASSCODE_RECOVERY_KEY` in place. Link addresses, passcode records and the codes visitors use stay the same, and managers keep viewing codes through the permission-checked sharing panel. Only after every saved passcode is converted does it retire the unkeyed verifier, by dropping the `passcode_hash` column, and the stored key, by dropping the `main_passcode_secret` table. From then on a submitted code is checked only against the saved passcode decrypted with the recovery key. If the keys are missing, the migration logs which variable is at fault, leaves the data unchanged and is retried on the next start. If a run fails or is interrupted, the whole migration rolls back and the stored key stays in place for the retry. The stored key is read only by this migration, never to admit a visitor.
+
+**An unreadable saved passcode stops the upgrade.** If any saved passcode cannot be read with the recovery key or the stored key (damaged ciphertext, a missing or malformed stored key, or a value that is not a passcode), the migration stops and logs `0025-main-passcode-recovery-key stopped`, naming the affected sites but never codes or keys. Nothing is changed: the whole migration rolls back, so every row, the `passcode_hash` column and the stored key stay as they were and the migration is not recorded. The database does not open, so every request that needs it fails; the server process keeps running. Repair or remove the named rows (or restore a good backup); the next database access or restart tries the upgrade again, and that retry converts every row and retires the verifier and the stored key.
+
+Operating boundaries for the upgrade:
+
+1. Generate both keys, record them in your secret store, add them to `.env`, and run `make doctor`.
+2. Take a backup (`make backup`) before upgrading.
+3. Stop every application replica of the previous release before the new release starts. Do not run old and new releases side by side: the previous release trusts the stored key that the upgrade retires.
+4. Start the new release and check the log: a `0025-main-passcode-recovery-key waiting` line means a key is missing or unusable; a `0025-main-passcode-recovery-key stopped` line means a saved passcode is unreadable (see above).
+5. Expect visitors to enter the passcode again: admission cookies issued by the previous release are not accepted, and there is no grace period. Preview access that came from a passcode admission before the upgrade is refused once the upgrade has run.
+6. Do not roll the application back to the previous release, and restore a pre-upgrade database snapshot only under the new release. A restored snapshot still holds the stored key and unconverted passcodes; the new release converts them and retires the key again on its next start. Never restore the old key to a release that would trust it.
+
+What has been checked, and what has not. Synthetic tests against disposable SQLite and PostgreSQL databases cover:
+
+- missing, changed and separate keys (`test/main-passcode-keys.test.ts`, `test/main-passcode-key-fail-closed.test.ts`);
+- the in-place conversion: identifiers kept, manager viewing preserved, the verifier and the stored key retired, retry after a missing key or an interrupted run, and no change on repeat starts (`test/main-passcode-recovery-migration.test.ts`, `test/main-passcode-recovery-restart.test.ts`);
+- the atomic stop on an unreadable saved passcode, and the retry after repair (`test/main-passcode-unreadable-rollback.test.ts`);
+- unlocking only through the recovery key, with no unkeyed verifier left in the database (`test/main-passcode-v2-storage.test.ts`);
+- refusal of passcode-derived preview access after the upgrade or a cookie-key change (`test/main-passcode-preview-grace.test.ts`);
+- the manager view's refusal, and the API reset, under a changed recovery key (`test/main-passcode-manager-recovery.test.ts`);
+- backup and restore: restoring a migrated snapshot, and restoring a pre-upgrade snapshot under the new release, which converts the passcodes and retires the stored key again (`test/main-passcode-recovery-restart.test.ts`).
+
+Not exercised: running the previous release against an upgraded database, or presenting its admission cookies. That a rollback fails closed (step 6) is inferred, not observed: the previous release reads its key only from the table the upgrade drops and checks unlocks only against the column it drops, and an upgraded database holds neither (`test/main-passcode-cutover-contract.test.ts` checks the source of both releases and the upgraded database). Denial across several replicas during an upgrade (step 3) has no dedicated test, and the sharing panel has not been tested in a browser with a changed recovery key.
+
 ### Audit retention
 
 Platform administrators configure **Administration → Settings → Audit log retention (days)** for all three audit tables. The default is **0 (keep forever)**; valid values are 0–3650 whole days. A console value is persisted in the global `settings` table and overrides `ARTIFACT_AUDIT_RETENTION_DAYS`; “Use environment” removes the override. Every change is audited. Settings-change and maintenance entries follow the same retention window as other administrator logs. Cleanup reads the current persisted value inside its deletion transaction, without the policy cache, and serializes with settings updates across replicas.
