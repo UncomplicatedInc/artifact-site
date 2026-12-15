@@ -33,11 +33,20 @@ for i in {1..60}; do
 done
 port="$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')"
 base="http://127.0.0.1:$port"
+# Main-link passcodes fail closed without operator keys. Give this disposable container two
+# distinct throwaway keys, generated per run and passed by name so they never appear on a command
+# line; they reach no other process and are never written to disk.
+passcode_key() { node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))'; }
+recovery_key="$(passcode_key)"; cookie_key="$(passcode_key)"
+[ "$recovery_key" != "$cookie_key" ] || { echo "Passcode test keys must differ" >&2; exit 1; }
+ARTIFACT_PASSCODE_RECOVERY_KEY="$recovery_key" ARTIFACT_PASSCODE_COOKIE_KEY="$cookie_key" \
 docker run -d --tmpfs /data --name "$app" --network "$network" -p "127.0.0.1:$port:4300" \
+  -e ARTIFACT_PASSCODE_RECOVERY_KEY -e ARTIFACT_PASSCODE_COOKIE_KEY \
   -e "ARTIFACT_PUBLIC_URL=$base" \
   -e "ARTIFACT_DATABASE_URL=postgres://test:test@$pg:5432/test?sslmode=disable" \
   -e ARTIFACT_CREATE_POLICY=open -e ARTIFACT_DEFAULT_VISIBILITY=public \
   -e ARTIFACT_RATE_LIMIT=off -e ARTIFACT_ADMIN_EMAILS=sharing-admin@example.test -e PUBLISH_API_TOKEN=image-mcp-acceptance-token "$image" >/dev/null
+unset recovery_key cookie_key
 port="$(docker port "$app" 4300/tcp | awk -F: '{print $NF}')"
 base="http://127.0.0.1:$port"
 for i in {1..60}; do
