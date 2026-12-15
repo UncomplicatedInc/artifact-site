@@ -90,6 +90,8 @@ export interface PreviewGrant {
   operator?: string;
   receiptShareId?: string;
   mainPasscodeId?: string;
+  /** Binds passcode-derived access to the admission trust it came from; see preview-access. */
+  mainPasscodeBinding?: string;
 }
 export async function mintScopedPreviewKey(
   site: Site,

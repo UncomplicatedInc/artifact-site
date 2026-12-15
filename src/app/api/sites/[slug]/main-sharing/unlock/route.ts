@@ -1,9 +1,8 @@
 import { packageViewQuery } from "@/lib/package-links";
 import { NextResponse } from "next/server";
 import { getSiteBySlug } from "@/lib/db";
-import { activeMainPasscode, mainPasscodeCookie } from "@/lib/main-passcode";
-import { hashPasscode } from "@/lib/share";
-import { safeEqual } from "@/lib/crypto";
+import { activeMainPasscode, mainPasscodeCookie, verifyMainPasscode } from "@/lib/main-passcode";
+import { MainPasscodeKeysUnavailableError } from "@/lib/main-passcode-keys";
 import { checkRateLimit, clientKey, RateLimitError } from "@/lib/ratelimit";
 import { rateLimit } from "@/lib/config";
 import { requestBase } from "@/lib/public-base";
@@ -38,7 +37,9 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     const passcode = typeof body.passcode === "string" ? body.passcode.trim() : "";
     if (!passcode) return denied("Please enter the passcode", 400, "empty");
     const external = await publicationPolicy.externalSite(site);
-    if (passcode.length > 64 || !safeEqual(hashPasscode(passcode), code.passcode_hash) || !(await publicationPolicy.allowsVersion(site, external.currentVersionId)))
+    // Checked against the recovery-key ciphertext only, in constant time; a missing or
+    // non-matching key throws the 503 below, so no cookie is issued.
+    if (passcode.length > 64 || !verifyMainPasscode(site.id, code, passcode) || !(await publicationPolicy.allowsVersion(site, external.currentVersionId)))
       return denied("Incorrect passcode", 403, "wrong");
     const response = wantsJson ? json({ ok: true, url: url.toString() }) : NextResponse.redirect(url, 303);
     response.headers.set("cache-control", "private, no-store");
@@ -46,6 +47,7 @@ export async function POST(request: Request, context: { params: Promise<{ slug: 
     return response;
   } catch (error) {
     if (error instanceof RateLimitError && !wantsJson) return denied("Too many attempts. Try again later.", 429, "slow");
+    if (error instanceof MainPasscodeKeysUnavailableError) return denied(error.message, error.statusCode, "unavailable");
     return errorResponse(error);
   }
 }

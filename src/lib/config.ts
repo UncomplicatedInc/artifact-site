@@ -124,6 +124,15 @@ export const config = {
     return claim;
   },
   get previewSigningSecret(): string { return process.env.PREVIEW_SIGNING_SECRET?.trim() || ""; },
+  /**
+   * Main-link passcode keys, managed by the operator and never stored by the application:
+   * ARTIFACT_PASSCODE_RECOVERY_KEY encrypts passcodes so managers can view them again, and
+   * ARTIFACT_PASSCODE_COOKIE_KEY signs admission cookies. Each is 64 hex characters (32 bytes),
+   * and the two must differ. When either is unusable, passcode protection is refused
+   * (see lib/main-passcode-keys).
+   */
+  get passcodeRecoveryKey(): string { return process.env.ARTIFACT_PASSCODE_RECOVERY_KEY?.trim() || ""; },
+  get passcodeCookieKey(): string { return process.env.ARTIFACT_PASSCODE_COOKIE_KEY?.trim() || ""; },
   /** Root of all on-disk state: sites/<siteId>/<versionId>/… (and the test suite's sqlite file). */
   get dataDir(): string {
     return absoluteFromProject(process.env.ARTIFACT_DATA_DIR || ".data");

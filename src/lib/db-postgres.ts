@@ -533,6 +533,11 @@ export class PostgresStore implements MetadataStore {
     this.pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
 
     const client = await this.pool.connect();
+    // pg-pool listens for client errors only while a client is idle. If the server ends this
+    // connection mid-migration, the failing query already rejects and the error reaches the caller
+    // below; without a listener the same event would also crash the process. Cover the checkout only.
+    const onCheckedOutError = () => {};
+    client.on("error", onCheckedOutError);
     try {
       await client.query("BEGIN");
       // Transaction-scoped lock: auto-released on COMMIT/ROLLBACK, so a failed migration can never
@@ -589,7 +594,8 @@ export class PostgresStore implements MetadataStore {
       await client.query("ROLLBACK").catch(() => {});
       throw error;
     } finally {
-      client.release();
+      client.release(); // re-attaches the pool's idle listener before ours is removed
+      client.removeListener("error", onCheckedOutError);
     }
   }
 

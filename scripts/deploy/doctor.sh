@@ -264,6 +264,30 @@ if [[ -n "${ARTIFACT_ARCHIVE_READER:-}" && "$ARTIFACT_ARCHIVE_READER" != /* ]]; 
   err "ARTIFACT_ARCHIVE_READER must be an absolute path inside the application runtime."
 fi
 
+# ---- main-link passcode keys ---------------------------------------------------------------
+# Two separately managed keys (see SELFHOST.md, "Main-link passcode keys"). Messages name the
+# variables only; key values are compared, never printed.
+pc_recovery="$(printf '%s' "${ARTIFACT_PASSCODE_RECOVERY_KEY:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+pc_cookie="$(printf '%s' "${ARTIFACT_PASSCODE_COOKIE_KEY:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+pc_preview="$(printf '%s' "${PREVIEW_SIGNING_SECRET:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+if [ -z "$pc_recovery" ] && [ -z "$pc_cookie" ]; then
+  wrn "ARTIFACT_PASSCODE_RECOVERY_KEY and ARTIFACT_PASSCODE_COOKIE_KEY are not set: main-link passcodes cannot be turned on, existing passcode links admit no one, and saved passcodes are not converted or viewable until both are set."
+else
+  pc_ok=1
+  for k in ARTIFACT_PASSCODE_RECOVERY_KEY ARTIFACT_PASSCODE_COOKIE_KEY; do
+    v="$([ "$k" = ARTIFACT_PASSCODE_RECOVERY_KEY ] && echo "$pc_recovery" || echo "$pc_cookie")"
+    if [ -z "$v" ]; then err "$k is not set; main-link passcodes need both passcode keys."; pc_ok=0
+    elif ! [[ "$v" =~ ^[0-9a-f]{64}$ ]]; then err "$k must be exactly 64 hexadecimal characters (32 bytes), for example from: openssl rand -hex 32"; pc_ok=0
+    elif [ -n "$pc_preview" ] && [ "$v" = "$pc_preview" ]; then err "$k must not reuse PREVIEW_SIGNING_SECRET; generate a separate key."; pc_ok=0
+    fi
+  done
+  if [ $pc_ok -eq 1 ] && [ "$pc_recovery" = "$pc_cookie" ]; then
+    err "ARTIFACT_PASSCODE_RECOVERY_KEY and ARTIFACT_PASSCODE_COOKIE_KEY must be different keys."; pc_ok=0
+  fi
+  [ $pc_ok -eq 1 ] && ok "main-link passcode keys: recovery and cookie keys set and separate"
+fi
+unset pc_recovery pc_cookie pc_preview
+
 # ---- plan ----------------------------------------------------------------------------------
 echo
 info "compose files: $(compose_files)"
