@@ -315,3 +315,14 @@ it("routes Agent comment commands and historical reads without exposing share cr
   expect(requests).toHaveLength(count);
   expect(out.join("\n")).not.toContain("private-share-token");
 });
+
+it("--base beats ARTIFACT_SITE_URL, and either keeps its mount path", async () => {
+  const requested: string[] = [];
+  const factory = (baseUrl: string) => new ArtifactSiteClient({ baseUrl, token: "test", fetch: async url => { requested.push(String(url)); return Response.json({ user: null }); } });
+  vi.stubEnv("ARTIFACT_SITE_URL", "https://env.example/artifacts/");
+  try {
+    await run(["--json", "whoami"], io, factory);
+    await run(["--base", "https://flag.example/team/artifacts/", "--json", "whoami"], io, factory);
+  } finally { vi.unstubAllEnvs(); }
+  expect(requested).toEqual(["https://env.example/artifacts/api/auth/me", "https://flag.example/team/artifacts/api/auth/me"]);
+});

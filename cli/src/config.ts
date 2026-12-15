@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { trimTrailingSlashes } from "./base-url.js";
 
 export interface StoredConfig {
   baseUrl?: string;
@@ -124,7 +125,7 @@ export function clearToken(baseUrl: string): void {
 /** The deployment to talk to. `--base` on the command line beats the environment, which beats the file. */
 export function resolveBaseUrl(explicit?: string): string | null {
   const raw = explicit || process.env.ARTIFACT_SITE_URL || process.env.ARTIFACT_HUB_URL || readStoredConfig().baseUrl || "";
-  const trimmed = raw.trim().replace(/\/+$/, "");
+  const trimmed = trimTrailingSlashes(raw.trim());
   if (!trimmed) return null;
   // The value becomes the target of every request and the `Origin` we claim; only http(s) makes sense.
   let parsed: URL;

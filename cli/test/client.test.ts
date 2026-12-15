@@ -253,3 +253,19 @@ it("sends a bounded CLI reporting hint only when requested by the CLI entrypoint
   expect(headers.map(h => h.get("x-artifact-client"))).toEqual([null, "cli"]);
   expect(headers.map(h => h.get("authorization"))).toEqual(["Bearer test-token", "Bearer test-token"]);
 });
+
+it.each([
+  ["https://app.example/", "https://app.example"],
+  ["https://app.example/artifacts/", "https://app.example/artifacts"],
+  ["https://app.example/team/artifacts/", "https://app.example/team/artifacts"],
+])("treats %s the same with or without its trailing slash", async (configured, expected) => {
+  for (const baseUrl of [configured, expected]) {
+    let requested = "";
+    const c = new ArtifactSiteClient({ baseUrl, fetch: async url => { requested = String(url); return Response.json({ user: null }); } });
+    expect(c.baseUrl).toBe(expected);
+    expect(c.absolute("/s/example")).toBe(`${expected}/s/example`);
+    expect(c.absolute(`${new URL(configured).pathname}s/example`)).toBe(`${expected}/s/example`);
+    await c.me();
+    expect(requested).toBe(`${expected}/api/auth/me`);
+  }
+});
