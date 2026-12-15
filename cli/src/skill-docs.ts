@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { trimTrailingSlashes } from "./base-url.js";
 import { configDir } from "./config.js";
 import { boundedText, bundledSkillDirectory, digest, MAX_REFERENCE_BYTES, skillDirectory } from "./skill-package.js";
 
@@ -56,7 +57,7 @@ function referenceDirectories(explicit?: string): string[] {
 export async function readSkillDocs(options: ReadSkillDocsOptions): Promise<{ version: string | null; legacy: boolean; documents: Document[] }> {
   const parsed = new URL(options.base);
   if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error("Invalid deployment base URL");
-  const base = parsed.href.replace(/\/+$/, "");
+  const base = trimTrailingSlashes(parsed.href);
   if (!options.topics.length || options.topics.some(t => !/^[a-z][a-z-]*$/.test(t))) throw new Error("Select at least one valid reference topic");
   const fetcher = options.fetch ?? fetch;
   const get = (url: string) => fetcher(url, { credentials: "omit", redirect: "error", headers: { "cache-control": "no-cache" }, signal: AbortSignal.timeout(30_000) });

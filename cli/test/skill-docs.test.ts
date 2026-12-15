@@ -344,3 +344,35 @@ describe("deployment reference freshness", () => {
     await expect(readSkillDocs({ base, topics: ["publish"], cacheDirectory: temp, fetch: escaped })).rejects.toThrow(/reference/i);
   });
 });
+
+describe("deployment base URL", () => {
+  it.each(["https://example.test", "https://example.test/mount", "https://example.test/team/mount"])("reads the same references from %s with or without a trailing slash", async expected => {
+    const temp = await mkdtemp(path.join(tmpdir(), "skill-base-"));
+    try {
+      const text = "# Publish";
+      for (const value of [expected, expected + "/"]) {
+        const requests: string[] = [];
+        const fetcher = (async (url: string | URL | Request) => {
+          requests.push(String(url));
+          return String(url).endsWith("manifest.json")
+            ? Response.json({ schemaVersion: 1, version: "0123456789ab", topics: [{ id: "publish", url: expected + "/agent-docs/publish.md", sha256: sha(text), sourceSha256: sha(text) }] })
+            : new Response(text);
+        }) as typeof fetch;
+        const result = await readSkillDocs({ base: value, topics: ["publish"], installedDirectory: path.join(temp, "none"), cacheDirectory: path.join(temp, sha(value)), fetch: fetcher });
+        expect(result.documents).toEqual([{ id: "publish", text, source: "download" }]);
+        expect(requests).toEqual([expected + "/agent-docs/manifest.json", expected + "/agent-docs/publish.md"]);
+      }
+    } finally { await rm(temp, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    ["a non-http(s) scheme", "ftp://example.test"],
+    ["credentials", "https://user:pass@example.test"],
+    ["a query", "https://example.test/mount?x=1"],
+    ["a fragment", "https://example.test/mount#top"],
+  ])("rejects %s before making a request", async (_label, value) => {
+    const fetcher = vi.fn<typeof fetch>();
+    await expect(readSkillDocs({ base: value, topics: ["publish"], fetch: fetcher })).rejects.toThrow("Invalid deployment base URL");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});

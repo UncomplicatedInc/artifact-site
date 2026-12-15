@@ -1,3 +1,4 @@
+import { trimTrailingSlashes } from "./base-url.js";
 import { DEFAULT_UPLOAD_LIMITS, type UploadLimits } from "./upload-contract.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
@@ -163,7 +164,7 @@ export class ArtifactSiteClient {
     this.channel = opts.channel;
     this.tenantId = opts.tenantId;
     this.shareToken = opts.shareToken;
-    this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    this.baseUrl = trimTrailingSlashes(opts.baseUrl);
     this.token = opts.token ?? null;
     this.fetchImpl = opts.fetch ?? fetch;
     this.retries = opts.retries ?? 3;

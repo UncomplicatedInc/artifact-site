@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { clearToken, hostKey, readToken, writeToken, writeStoredConfig } from "../src/config.js";
+import { clearToken, hostKey, readToken, resolveBaseUrl, writeToken, writeStoredConfig } from "../src/config.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -107,3 +107,58 @@ describe("the previous name (artifact-hub) keeps working", () => {
   });
 });
 
+
+describe("resolveBaseUrl", () => {
+  const FLAG = "https://flag.example";
+  const SITE = "https://site.example";
+  const HUB = "https://hub.example";
+  const STORED = "https://stored.example";
+  const clearUrls = () => { delete process.env.ARTIFACT_SITE_URL; delete process.env.ARTIFACT_HUB_URL; };
+  beforeEach(clearUrls);
+  afterEach(clearUrls);
+
+  it("prefers the option, then ARTIFACT_SITE_URL, then ARTIFACT_HUB_URL, then the stored config", () => {
+    expect(resolveBaseUrl()).toBeNull();
+    writeStoredConfig({ baseUrl: STORED });
+    expect(resolveBaseUrl()).toBe(STORED);
+    process.env.ARTIFACT_HUB_URL = HUB;
+    expect(resolveBaseUrl()).toBe(HUB);
+    process.env.ARTIFACT_SITE_URL = SITE;
+    expect(resolveBaseUrl()).toBe(SITE);
+    expect(resolveBaseUrl(FLAG)).toBe(FLAG);
+  });
+
+  it("treats empty values as unset", () => {
+    writeStoredConfig({ baseUrl: STORED });
+    process.env.ARTIFACT_SITE_URL = "";
+    process.env.ARTIFACT_HUB_URL = "";
+    expect(resolveBaseUrl("")).toBe(STORED);
+  });
+
+  it.each([
+    ["https://app.example", "https://app.example"],
+    ["https://app.example/", "https://app.example"],
+    ["https://app.example/artifacts", "https://app.example/artifacts"],
+    ["https://app.example/artifacts/", "https://app.example/artifacts"],
+    ["https://app.example/team/artifacts/", "https://app.example/team/artifacts"],
+    ["http://127.0.0.1:4300/artifacts/", "http://127.0.0.1:4300/artifacts"],
+    [" https://app.example/artifacts/ ", "https://app.example/artifacts"],
+  ])("normalizes %j to %j from every source", (value, expected) => {
+    writeStoredConfig({ baseUrl: value });
+    expect(resolveBaseUrl()).toBe(expected);
+    process.env.ARTIFACT_SITE_URL = value;
+    expect(resolveBaseUrl()).toBe(expected);
+    expect(resolveBaseUrl(value)).toBe(expected);
+  });
+
+  it("rejects malformed and non-http(s) values", () => {
+    expect(() => resolveBaseUrl("app.example")).toThrow(/not a valid URL/);
+    expect(() => resolveBaseUrl("ftp://app.example")).toThrow(/must start with http/);
+  });
+
+  it("reports an invalid higher-priority value instead of falling back", () => {
+    writeStoredConfig({ baseUrl: STORED });
+    process.env.ARTIFACT_SITE_URL = "app.example";
+    expect(() => resolveBaseUrl()).toThrow(/not a valid URL/);
+  });
+});
